@@ -1,13 +1,13 @@
 {
-    "version": "2.4.4",
+    "version": "2.4.5",
     "description": "Battery level of wireless headsets, mice, keyboards and controllers in the Windows tray, with low battery reminders.",
     "homepage": "https://github.com/qu1ncky/BatteryTray",
     "license": "MIT",
     "notes": "BatteryTray updates itself. To start it with Windows, use \"Enable\" on the banner above the device list.",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/qu1ncky/BatteryTray/releases/download/v2.4.4/BatteryTray.exe",
-            "hash": "065ca802edcca14f2dbbdd0bb0904a947567070e2ab4536a9ccf5f4880144e38"
+            "url": "https://github.com/qu1ncky/BatteryTray/releases/download/v2.4.5/BatteryTray.exe",
+            "hash": "78e2d95b58b10a1741639d7cff8947477eb79c3d639ad3c919e1fae08d2708a0"
         }
     },
     "bin": "BatteryTray.exe",
