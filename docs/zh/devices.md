@@ -53,7 +53,7 @@
 | **VXE / VGN** R1 PRO / PRO MAX、R1 SE / SE+、Dragonfly R1、Dragonfly F2 | 2.4 GHz 接收器或数据线 | 支持 |
 | **ATK A9 Ultra Max 2.0** | 2.4 GHz 接收器 `373B:11FE` | 支持 |
 | 使用其 1K、8K 和 NearLink 接收器的其他 **ATK** 鼠标（X1、A9、F1、U2 系列等）、ATK ZERO、VXE R1 NK | 2.4 GHz 接收器；X1 Pro Max、A9 Plus、A9 Ultimate、A9 Mini+、F1 Ultimate 2.0 也可用数据线 | 支持 |
-| 使用 CompX 协议的鼠标：**Lamzu** Atlantis / Thorn、**Scyrox** V8 / V8S / V6、**Pulsar** X2 V2 和 CrazyLight 8K 接收器、**G-Wolves** HTX Ultra 及其 8K 接收器、Kysona M600、Hitscan Hyperlight、Cougar Revenger Pro、Dareu A950 Wing / EM901X、HECATE G5M PRO、CHERRY XTRFY、GravaStar、Redragon M916 Pro / M991、**Endgame Gear** XM2we / OP1we | 2.4 GHz 接收器或数据线 | 支持 |
+| 使用 CompX 协议的鼠标：**Lamzu** Atlantis / Thorn、**Scyrox** V8 / V8S / V6、**Pulsar** X2 V2 和 CrazyLight 8K 接收器、**G-Wolves** HTX Ultra 及其 8K 接收器、Kysona M600、Hitscan Hyperlight、Cougar Revenger Pro、Dareu A950 Wing / EM901X、HECATE G5M PRO、CHERRY XTRFY、GravaStar、Redragon M916 Pro / M991、ARDOR GAMING Phantom PRO V2、**Endgame Gear** XM2we / OP1we | 2.4 GHz 接收器或数据线 | 支持 |
 | 使用 **Areson** 接收器 `25A7:FA7C`（Redragon M693、Fantech Helios Go XD5 以及其他以各自品牌出售的鼠标）和 `25A7:FA07` / `FA08`（Redragon M915RGB-WL、M913）的鼠标 | 2.4 GHz 接收器或数据线 | 支持 |
 | **Ardor Renegade** | 2.4 GHz 接收器 `25A7:FA4A` | ✅ 已测试 |
 | **AJAZZ T520 Max** | 2.4 GHz 接收器 `A8A5:2266` 或数据线 `A8A4:2266` | ✅ 已测试 |

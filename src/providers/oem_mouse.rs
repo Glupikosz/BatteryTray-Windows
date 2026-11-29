@@ -164,6 +164,9 @@ static MODELS: &[((u16, u16), Model)] = &[
     // "Compx 2.4G Wireless 8K", read on a Zaopin Z2 Mini: silent until it is asked for the link
     ((0x3554, 0xF527), compx("compx:f527", "", R).by_product()),
     ((0x3554, 0xF524), compx("compx:f524", "", R).by_product()),
+    // "2.4G Wireless Receiver": its owner named an ARDOR GAMING Phantom PRO V2 behind it, with the collections of
+    // the receivers above (Wireless-Device-Battery-Monitor, issue 185). Asked for in issue #61, not read here yet
+    ((0x3554, 0xF52D), compx("compx:f52d", "", R).by_product()),
     ((0x3554, 0xF5DF), compx("cougar:revenger-pro", "Cougar Revenger Pro", R)),
     ((0x3554, 0xF5DC), compx("cougar:revenger-pro", "Cougar Revenger Pro", R)),
     ((0x3554, 0xF5DE), compx("cougar:revenger-pro", "Cougar Revenger Pro", C)),
@@ -666,6 +669,7 @@ mod tests {
         assert_eq!(name(model(0x3554, 0xF517).unwrap(), Some("Scyrox Turbo 8k dongle")), "Scyrox V8S");
         assert_eq!(name(model(0x3554, 0xF503).unwrap(), Some("VGN Mouse")), "VGN mouse");
         assert_eq!(name(model(0x3554, 0xF524).unwrap(), Some("2.4G Wireless")), "Mouse");
+        assert_eq!(name(model(0x3554, 0xF52D).unwrap(), Some("2.4G Wireless Receiver")), "Mouse");
     }
 
     #[test]
