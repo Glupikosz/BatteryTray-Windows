@@ -78,7 +78,7 @@
 | **Corsair** K57、K65 Plus、K70 Core TKL、K70 Pro Mini、K100 Air、MAKR 75 | SLIPSTREAM 或自带接收器，或数据线 | 支持 |
 | **ASUS ROG** Azoth、Azoth Extreme、Azoth X、Falchion、Falchion RX Low Profile、Strix Scope II 96 Wireless、Strix Morph 96 Wireless | 自带接收器、ROG Omni Receiver 或数据线 | 支持 |
 | 其他基于 Rongyuan 平台的键盘：**Attack Shark**、Akko、MonsGeek 等 | 2.4 GHz 接收器 | 支持 |
-| 使用 CompX “BY” 接收器的键盘：**MCHOSE**（K99 V2、G75 Pro、X75、G87、K87 等）、**AULA**（F75、F75 Max、F87 Pro、F99）、**VGN**（V98 Pro V3、V87 V2、N75 V2、V108）、Redragon Horus Pro | 2.4 GHz 接收器（`3554:FA09`、`3554:FB40`、`41E4:2001`、`258A:024F` 等） | 支持 |
+| 使用 CompX “BY” 接收器的键盘：**MCHOSE**（K99 V2、G75 Pro、X75、G87、K87 等）、**AULA**（F75、F75 Max、F87 Pro、F99）、**VGN**（V98 Pro V3、V87 V2、N75 V2、V108）、**iLovBee** B75、Redragon Horus Pro | 2.4 GHz 接收器（`3554:FA09`、`3554:FB40`、`41E4:2001`、`258A:024F`、`258A:01BB` 等） | 支持 |
 | 使用 SONiX 接收器的键盘：**Attack Shark X85**、EWEADN X87、**AJAZZ** AK820 Pro / MAX / Max Plus、EPOMAKER EA75、**AULA** F87 Pro V2 / F99 MAX / F108 Pro 等 | 2.4 GHz 接收器（`0C45:FEFE`、`0C45:FDFD`、`0C45:FEFC`、`05AC:024F`） | 支持 |
 | **CHERRY** MX 3.0S Wireless、MX 2.0S Wireless / WL Pro、PIXIU 75；**ATK** V75X、Z87；使用接收器 `320F:5088` 的 **VGN / VXE** S99、V98 Pro、N75 Pro、VXE75、V87；AJAZZ AK992；Attack Shark X98；URX Core75；MCHOSE K87 V3；**Alienware** Pro Wireless Gaming Keyboard | 2.4 GHz 接收器或数据线 | 支持 |
 | **Apple 妙控键盘**（2015、2021、USB-C；带触控 ID 和带数字小键盘的型号），*仅 Windows*（macOS 自己会显示它的电量） | 蓝牙 | 支持 |
