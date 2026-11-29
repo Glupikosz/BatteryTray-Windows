@@ -1,20 +1,22 @@
 //! Wireless keyboards on CompX's "BY" 2.4 GHz receivers: 3554:FA09 ("2.4G Wireless Receiver"), which MCHOSE (M HUB)
 //! and AULA keyboards, among others, share, and the receivers of the AULA F75 Max (3554:FB40), of MCHOSE's newer
-//! boards (41E4:2001, 05AC:024F) and of VGN's (258A:024F, 258A:027F, 258A:027B, 391D:2A01, 391D:2A02). The
-//! receiver's vendor collection
+//! boards (41E4:2001, 05AC:024F), of VGN's (258A:024F, 258A:027F, 258A:027B, 391D:2A01, 391D:2A02) and the receiver
+//! 258A:01BB that the iLovBee B75 and keyboards of other brands come with. The receiver's vendor collection
 //! FF02:0002 takes 20-byte output reports 13 and answers with 20-byte input reports 13, the command echoed in byte 1:
 //!   13 4A 01 00 .. 00 5E   battery: reply 13 4A 01 00 xx LL SS ..   LL level in percent, SS high nibble 1 = charging
-//!   13 05 01 00 .. 00 19   model code: reply 13 05 01 00 xx C C C C C C ..   six bytes that name an MCHOSE model
+//!   13 05 01 00 .. 00 19   model code: reply 13 05 01 00 xx C C C C C C ..   six bytes that name a model
 //! The last request byte is the sum of the others; MCHOSE firmware leaves the reply's last byte at 0, so it isn't
 //! checked. Some firmware sets the top bit of the echoed command. A keyboard that is asleep or off doesn't answer.
-//! Only these two reads are sent, the model code once per receiver and only to the receivers M HUB asks it of. The
-//! keyboard is asked every 5 minutes, no more: a request may wake a dozing keyboard (Wireless-Device-Battery-Monitor
-//! issue 191). Except for FA09, the IDs are ones that unrelated devices carry too (a mouse receiver has FB40, SONiX
-//! keyboards 05AC:024F: see `sonix_keyboard`), so those receivers are listed only when they have the 20-byte
-//! collection.
+//! Only these two reads are sent, the model code once per receiver and only to the receivers whose vendor's tool asks
+//! it. The keyboard is asked every 5 minutes, no more: a request may wake a dozing keyboard
+//! (Wireless-Device-Battery-Monitor issue 191). Except for FA09, the IDs are ones that unrelated devices carry too (a
+//! mouse receiver has FB40, SONiX keyboards 05AC:024F: see `sonix_keyboard`), so those receivers are listed only when
+//! they have the 20-byte collection.
 //! Protocol facts from myfinder-device-battery (engine/upstream-protocols.md, "MCHOSE BY keyboard receiver
 //! 3554:FA09", "VGN beiying keyboard receivers"), HaloBattery (providers/mchose_kb.py) and
-//! Wireless-Device-Battery-Monitor (src/drivers/aula.cpp); own implementation. Not yet verified on
+//! Wireless-Device-Battery-Monitor (src/drivers/aula.cpp); 258A:01BB from cheshub
+//! (devices/ilovbee-b75/docs/PROTOCOL.md, its reading of iLovBee's tool) and a reply an owner captured on that
+//! receiver (myfinder-device-battery pull request 1178); own implementation. Not yet verified on
 //! hardware by this project, which is why the first exchange goes to the log.
 
 use super::{group_by, hex_trimmed as hex, no_link_reason, receiver_name, remaining_ms, secs, Proven, Provider};
@@ -28,31 +30,36 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The six bytes a model code request returns, and the model they name.
+type Models = &'static [([u8; 6], &'static str)];
+
 /// `name`: what to call the keyboard when neither its model code nor the product string says: a model, a brand (one
-/// word) or "" for just a keyboard on a receiver. `model_code`: M HUB asks this receiver which MCHOSE model it has.
+/// word) or "" for just a keyboard on a receiver. `models`: the vendor's tool asks this receiver which model it has
+/// and knows these; None for a receiver that is never asked.
 /// `shared`: unrelated devices carry these IDs too, so the receiver is listed only when it has the collection.
 struct Receiver {
     vid: u16,
     pid: u16,
     name: &'static str,
-    model_code: bool,
+    models: Option<Models>,
     shared: bool,
 }
 
-const fn shared(vid: u16, pid: u16, name: &'static str, model_code: bool) -> Receiver {
-    Receiver { vid, pid, name, model_code, shared: true }
+const fn shared(vid: u16, pid: u16, name: &'static str, models: Option<Models>) -> Receiver {
+    Receiver { vid, pid, name, models, shared: true }
 }
 
 static RECEIVERS: &[Receiver] = &[
-    Receiver { vid: 0x3554, pid: 0xFA09, name: "", model_code: true, shared: false },
-    shared(0x3554, 0xFB40, "", false),
-    shared(0x41E4, 0x2001, "MCHOSE", true),
-    shared(0x05AC, 0x024F, "", true),
-    shared(0x258A, 0x024F, "VGN V98 Pro V3", false),
-    shared(0x258A, 0x027F, "VGN V98 Pro V3", false),
-    shared(0x258A, 0x027B, "VGN V87 V2", false),
-    shared(0x391D, 0x2A01, "VGN N75 V2", false),
-    shared(0x391D, 0x2A02, "VGN V108", false),
+    Receiver { vid: 0x3554, pid: 0xFA09, name: "", models: Some(M_HUB), shared: false },
+    shared(0x3554, 0xFB40, "", None),
+    shared(0x41E4, 0x2001, "MCHOSE", Some(M_HUB)),
+    shared(0x05AC, 0x024F, "", Some(M_HUB)),
+    shared(0x258A, 0x024F, "VGN V98 Pro V3", None),
+    shared(0x258A, 0x027F, "VGN V98 Pro V3", None),
+    shared(0x258A, 0x027B, "VGN V87 V2", None),
+    shared(0x391D, 0x2A01, "VGN N75 V2", None),
+    shared(0x391D, 0x2A02, "VGN V108", None),
+    shared(0x258A, 0x01BB, "", Some(ON_01BB)),
 ];
 
 fn receiver(vid: u16, pid: u16) -> Option<&'static Receiver> {
@@ -84,7 +91,7 @@ pub struct Battery {
 }
 
 /// M HUB's keyboardPwds table: the six bytes the model code request returns.
-const MODELS: [([u8; 6], &str); 20] = [
+static M_HUB: Models = &[
     ([0x03, 0x00, 0x00, 0x00, 0x02, 0x1C], "MCHOSE G87"),
     ([0x03, 0x00, 0x00, 0x00, 0x00, 0x77], "MCHOSE K99"),
     ([0x03, 0x00, 0x00, 0x00, 0x01, 0xDF], "MCHOSE K99 V2"),
@@ -106,6 +113,10 @@ const MODELS: [([u8; 6], &str); 20] = [
     ([0x03, 0x00, 0x00, 0x00, 0x00, 0x6A], "Redragon Horus Pro"),
     ([0x03, 0x00, 0x00, 0x00, 0x03, 0xDA], "Redragon Horus Pro V2"),
 ];
+
+/// The receiver 258A:01BB comes with keyboards of several brands, and each brand's tool knows its own by these six
+/// bytes ("Psd" in its KB.ini). They aren't M HUB's codes: 0A .. 18, its G98 V2, is a Valkyrie VK99 Pro here.
+static ON_01BB: Models = &[([0x0A, 0x00, 0x00, 0x00, 0x00, 0x12], "iLovBee B75")];
 
 #[derive(Default)]
 pub struct AulaMchoseProvider {
@@ -144,9 +155,9 @@ impl Provider for AulaMchoseProvider {
                 Some(v) => {
                     let asked = (|| -> sys::Result<()> {
                         let dev = HidDevice::open(v)?;
-                        if receiver.model_code && !self.models.contains_key(&v.path) {
+                        if let Some(models) = receiver.models.filter(|_| !self.models.contains_key(&v.path)) {
                             if let Some(code) = ask(&dev, MODEL_COMMAND, &mut trace)? {
-                                self.models.insert(v.path.clone(), model_name(&code));
+                                self.models.insert(v.path.clone(), model_name(&code, models));
                             }
                         }
                         if let Some(reply) = ask(&dev, BATTERY_COMMAND, &mut trace)? {
@@ -294,14 +305,14 @@ pub fn parse_battery(r: &[u8]) -> Option<Battery> {
     (1..=100).contains(&level).then_some(Battery { level, charging: r[6] >> 4 == 1 })
 }
 
-/// The MCHOSE model a model code reply names, or None. M HUB reads the code at byte 5; one owner's capture had it a
-/// byte earlier, so byte 4 is tried too.
-pub fn model_name(r: &[u8]) -> Option<&'static str> {
+/// The model a model code reply names in the receiver's table, or None. M HUB reads the code at byte 5; one owner's
+/// capture had it a byte earlier, so byte 4 is tried too.
+pub fn model_name(r: &[u8], models: Models) -> Option<&'static str> {
     if !is_reply(r, MODEL_COMMAND) {
         return None;
     }
     for offset in [5, 4] {
-        for (code, name) in &MODELS {
+        for (code, name) in models {
             if r[offset..offset + code.len()] == code[..] {
                 return Some(name);
             }
@@ -417,7 +428,7 @@ mod tests {
     #[test]
     fn captured_model_code_names_the_g75_pro() {
         assert_eq!(
-            model_name(&h("13 05 01 00 03 00 00 00 01 15 00 00 00 00 00 00 00 00 00 00")),
+            model_name(&h("13 05 01 00 03 00 00 00 01 15 00 00 00 00 00 00 00 00 00 00"), M_HUB),
             Some("MCHOSE G75 Pro")
         );
     }
@@ -425,14 +436,33 @@ mod tests {
     #[test]
     fn model_code_where_m_hub_reads_it() {
         assert_eq!(
-            model_name(&frame(&[0x13, 0x05, 0x01, 0x00, 0x06, 0x03, 0x00, 0x00, 0x00, 0x01, 0xDF])),
+            model_name(&frame(&[0x13, 0x05, 0x01, 0x00, 0x06, 0x03, 0x00, 0x00, 0x00, 0x01, 0xDF]), M_HUB),
             Some("MCHOSE K99 V2")
         );
     }
 
     #[test]
     fn unknown_model_code_is_no_name() {
-        assert_eq!(model_name(&frame(&[0x13, 0x05, 0x01, 0x00, 0x06, 0x07, 0x00, 0x00, 0x00, 0x09, 0x99])), None);
+        assert_eq!(
+            model_name(&frame(&[0x13, 0x05, 0x01, 0x00, 0x06, 0x07, 0x00, 0x00, 0x00, 0x09, 0x99]), M_HUB),
+            None
+        );
+    }
+
+    #[test]
+    fn ilovbee_b75_on_the_receiver_several_brands_share() {
+        // Issue #59. The code is the one iLovBee's tool knows the B75 by, at the byte the tool reads it from
+        let r = receiver(0x258A, 0x01BB).unwrap();
+        let models = r.models.unwrap();
+        let b75 = frame(&[0x13, 0x05, 0x01, 0x00, 0x06, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x12]);
+        assert_eq!(model_name(&b75, models), Some("iLovBee B75"));
+        // A Valkyrie VK99 Pro on the same receiver answers with the code M HUB has for the G98 V2
+        let vk99 = frame(&[0x13, 0x05, 0x01, 0x00, 0x06, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x18]);
+        assert_eq!(model_name(&vk99, M_HUB), Some("MCHOSE G98 V2"));
+        assert_eq!(model_name(&vk99, models), None);
+        assert_eq!(name(r, Some("2.4G Wireless Receiver")), t("name.fa09Keyboard"));
+        // The battery reply that keyboard's owner captured: 100%, and this firmware fills in the last byte
+        assert_eq!(parse_battery(&h("13 4A 01 00 02 64 01 00 00 00 00 00 00 00 00 00 00 00 00 C5")), b(100, false));
     }
 
     #[test]
