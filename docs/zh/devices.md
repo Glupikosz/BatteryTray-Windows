@@ -32,6 +32,7 @@
 | **JBL Quantum** 350 / 360 / 520 / 610 / 650 / 810 / 850 / 910 / 950 Wireless | 接收器或数据线 | 支持 |
 | **Jabra**：使用 Link 380 / 390 适配器的耳机，用数据线连接的 Evolve2 65 Flex 和 Evolve3 75；**Poly**：使用 BT600 适配器的 Voyager UC 耳机 | USB 适配器或数据线 | 支持 |
 | **Sony** INZONE H5、INZONE H9 II、INZONE Buds、PULSE 3D；**MCHOSE** X9、V9 Pro、V9 Pro 2；FIFINE HT6；VGN OMNISOUND；Lenovo Wireless VoIP | 接收器 | 支持 |
+| **ATK** N9 Pro、N9 Ultra | 2.4 GHz 接收器 `373B:11CB`、`373B:1204`，仅 Windows | 支持 |
 | 蓝牙耳机 | 蓝牙 | 见[蓝牙](#蓝牙apple手机及其他) |
 
 ## 鼠标
@@ -124,6 +125,7 @@
 - **Razer BlackShark V3** 每五分钟询问一次：询问更频繁时，耳机会断开 2.4 GHz 连接。因此它的电量可能是几分钟前的。
 - **ASUS ROG Omni Receiver**：同一接收器上的鼠标和键盘会分别列出。
 - **ASTRO A50** 基座的开关必须拨到 PC，并且在 ASTRO Command Center 打开时无法读取。
+- **ATK N9** 耳机在 ATK HUB 打开时无法读取：两者不能同时使用接收器。
 - **Sony PULSE 3D** 和 **Incott 鼠标**只在有变化时才报告，所以会在开机或移动后稍晚一点出现。
 - **通过经典蓝牙连接的 Xbox 手柄**会在手柄发送电池报告后出现。
 - **蓝牙设备**只在连接时列出：断开后 Windows 仍会保留一个过时的百分比。在 Windows 上，低功耗蓝牙设备的电量直接从设备上读取。在 Mac 上，蓝牙设备连接后且 macOS 已知道其电量时才会出现；macOS 自己不显示电量的低功耗蓝牙设备需要蓝牙权限。

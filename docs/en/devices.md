@@ -32,6 +32,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 | **JBL Quantum** 350 / 360 / 520 / 610 / 650 / 810 / 850 / 910 / 950 Wireless | dongle or cable | Supported |
 | **Jabra** headsets on a Link 380 / 390 adapter, Evolve2 65 Flex and Evolve3 75 on the cable; **Poly** Voyager UC headsets on the BT600 adapter | USB adapter or cable | Supported |
 | **Sony** INZONE H5, INZONE H9 II, INZONE Buds, PULSE 3D; **MCHOSE** X9, V9 Pro, V9 Pro 2; FIFINE HT6; VGN OMNISOUND; Lenovo Wireless VoIP | receiver | Supported |
+| **ATK** N9 Pro, N9 Ultra | 2.4 GHz dongle `373B:11CB`, `373B:1204`, on Windows | Supported |
 | Bluetooth headphones and headsets | Bluetooth | see [Bluetooth](#bluetooth-apple-phones-and-more) |
 
 ## Mice
@@ -124,6 +125,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 - **Razer BlackShark V3** is asked once every five minutes: asked more often, the headset drops its 2.4 GHz link. So its level can be a few minutes old.
 - **ASUS ROG Omni Receiver**: a mouse and a keyboard on one receiver are listed separately.
 - **ASTRO A50** base stations must have their switch on PC, and can't be read while ASTRO Command Center is open.
+- **ATK N9** headsets can't be read while ATK HUB is open: the two can't use the dongle at once.
 - **Sony PULSE 3D** and **Incott** mice only report when something changes, so they appear a little after they are switched on or moved.
 - **Xbox controllers on Bluetooth Classic** appear once the controller has sent its battery report.
 - **Bluetooth** devices are listed only while connected: Windows keeps a stale percentage after they disconnect. On Windows a Bluetooth LE device's level is read fresh from the device. On a Mac a Bluetooth device appears once it is connected and macOS has its level; Bluetooth LE devices macOS doesn't show itself need the Bluetooth permission.
