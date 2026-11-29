@@ -4,6 +4,8 @@ pub mod ajazz_mouse;
 pub mod apple_keyboard;
 #[cfg(target_os = "macos")]
 pub mod apple_mobile;
+#[cfg(windows)]
+pub mod atk_headset;
 pub mod aula_mchose;
 pub mod barracuda;
 pub mod bluetooth;
@@ -61,6 +63,7 @@ pub trait Provider: Send {
 /// Magic Keyboards on Bluetooth Classic are read from their own reports on Windows only (the modules are built on
 /// both, for their tests): on a Mac the system lists them itself, the keyboards through the Bluetooth provider and
 /// the controllers through GameController in the Swift app, and reading them here too would list them twice.
+/// The ATK N9 headsets are asked through a serial port, on Windows only so far (see their module).
 pub fn create(state: &Arc<StateStore>) -> Vec<Box<dyn Provider>> {
     let mut providers: Vec<Box<dyn Provider>> = vec![
         Box::new(barracuda::RazerBarracudaProvider::new(state.clone())),
@@ -93,6 +96,7 @@ pub fn create(state: &Arc<StateStore>) -> Vec<Box<dyn Provider>> {
         Box::new(xbox_bluetooth::XboxBluetoothProvider::default()),
         Box::new(xinput::XInputProvider),
         Box::new(apple_keyboard::AppleKeyboardProvider::default()),
+        Box::new(atk_headset::AtkHeadsetProvider::default()),
     ]);
     providers.push(Box::new(bluetooth::BluetoothProvider));
     #[cfg(target_os = "macos")]

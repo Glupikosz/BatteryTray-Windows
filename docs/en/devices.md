@@ -32,6 +32,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 | **JBL Quantum** 350 / 360 / 520 / 610 / 650 / 810 / 850 / 910 / 950 Wireless | dongle or cable | Supported |
 | **Jabra** headsets on a Link 380 / 390 adapter, Evolve2 65 Flex and Evolve3 75 on the cable; **Poly** Voyager UC headsets on the BT600 adapter | USB adapter or cable | Supported |
 | **Sony** INZONE H5, INZONE H9 II, INZONE Buds, PULSE 3D; **MCHOSE** X9, V9 Pro, V9 Pro 2; FIFINE HT6; VGN OMNISOUND; Lenovo Wireless VoIP | receiver | Supported |
+| **ATK** N9 Pro, N9 Ultra | 2.4 GHz dongle `373B:11CB`, `373B:1204`, on Windows | Supported |
 | Bluetooth headphones and headsets | Bluetooth | see [Bluetooth](#bluetooth-apple-phones-and-more) |
 
 ## Mice
@@ -53,7 +54,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 | **VXE / VGN** R1 PRO / PRO MAX, R1 SE / SE+, Dragonfly R1, Dragonfly F2 | 2.4 GHz receiver or cable | Supported |
 | **ATK A9 Ultra Max 2.0** | 2.4 GHz receiver `373B:11FE` | Supported |
 | Other **ATK** mice on its 1K, 8K and NearLink receivers (X1, A9, F1, U2 series and others), ATK ZERO, VXE R1 NK | 2.4 GHz receiver; X1 Pro Max, A9 Plus, A9 Ultimate, A9 Mini+, F1 Ultimate 2.0 also on the cable | Supported |
-| Mice with CompX's protocol: **Lamzu** Atlantis / Thorn, **Scyrox** V8 / V8S / V6, **Pulsar** X2 V2 and the CrazyLight 8K dongle, **G-Wolves** HTX Ultra and its 8K receiver, Kysona M600, Hitscan Hyperlight, Cougar Revenger Pro, Dareu A950 Wing / EM901X, HECATE G5M PRO, CHERRY XTRFY, GravaStar, Redragon M916 Pro / M991, **Endgame Gear** XM2we / OP1we | 2.4 GHz receiver or cable | Supported |
+| Mice with CompX's protocol: **Lamzu** Atlantis / Thorn, **Scyrox** V8 / V8S / V6, **Pulsar** X2 V2 and the CrazyLight 8K dongle, **G-Wolves** HTX Ultra and its 8K receiver, Kysona M600, Hitscan Hyperlight, Cougar Revenger Pro, Dareu A950 Wing / EM901X, HECATE G5M PRO, CHERRY XTRFY, GravaStar, Redragon M916 Pro / M991, ARDOR GAMING Phantom PRO V2, **Endgame Gear** XM2we / OP1we | 2.4 GHz receiver or cable | Supported |
 | Mice on the **Areson** receivers `25A7:FA7C` (Redragon M693, Fantech Helios Go XD5 and others under their own names) and `25A7:FA07` / `FA08` (Redragon M915RGB-WL, M913) | 2.4 GHz receiver or cable | Supported |
 | **Ardor Renegade** | 2.4 GHz receiver `25A7:FA4A` | ✅ Tested |
 | **AJAZZ T520 Max** | 2.4 GHz receiver `A8A5:2266` or cable `A8A4:2266` | ✅ Tested |
@@ -124,6 +125,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 - **Razer BlackShark V3** is asked once every five minutes: asked more often, the headset drops its 2.4 GHz link. So its level can be a few minutes old.
 - **ASUS ROG Omni Receiver**: a mouse and a keyboard on one receiver are listed separately.
 - **ASTRO A50** base stations must have their switch on PC, and can't be read while ASTRO Command Center is open.
+- **ATK N9** headsets can't be read while ATK HUB is open: the two can't use the dongle at once.
 - **Sony PULSE 3D** and **Incott** mice only report when something changes, so they appear a little after they are switched on or moved.
 - **Xbox controllers on Bluetooth Classic** appear once the controller has sent its battery report.
 - **Bluetooth** devices are listed only while connected: Windows keeps a stale percentage after they disconnect. On Windows a Bluetooth LE device's level is read fresh from the device. On a Mac a Bluetooth device appears once it is connected and macOS has its level; Bluetooth LE devices macOS doesn't show itself need the Bluetooth permission.

@@ -52,6 +52,8 @@ pub struct HidInfo {
     pub input_length: usize,
     pub output_length: usize,
     pub feature_length: usize,
+    /// The report ID of the output report's fields. 0 for a device without report IDs, and also for a numbered
+    /// report Windows lists no fields of (seen on C-Media dongles), so 0 alone doesn't say there are no IDs.
     pub output_report_id: u8,
     pub product: Option<String>,
     /// The collection exists but this process may not open it: its security descriptor on Windows, the user's
