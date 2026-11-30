@@ -1,8 +1,8 @@
-//! The sounds of the reminder and of the "charged" notice: what a setting can name (the sound the system itself has
-//! for the event, none, one of the system's sounds by name, a file the user added), the folder the user's files are
-//! kept in, and how long a file plays. The app carries no sounds of its own: the named ones are files Windows and
-//! macOS have themselves, each system its own. Playing is each app's own (sound_player.rs on Windows, System.swift on
-//! macOS).
+//! The sounds of the reminder, of the "charged" notice and of the "connected" flyout (Windows): what a setting can
+//! name (the sound the system itself has for the event, none, one of the system's sounds by name, a file the user
+//! added), the folder the user's files are kept in, and how long a file plays. The app carries no sounds of its own:
+//! the named ones are files Windows and macOS have themselves, each system its own. Playing is each app's own
+//! (sound_player.rs on Windows, System.swift on macOS).
 
 use crate::{loc, sys};
 use std::fs::{self, File};
@@ -56,18 +56,20 @@ pub const NAMED_SOUNDS: [NamedSound; 7] = [
 pub const BREAKS: [usize; 2] = [2, 2 + NAMED_SOUNDS.len()];
 
 /// What a sound belongs to: the reminder at the reminder level, the reminder at the critical level, the notice that a
-/// device has finished charging.
+/// device has finished charging, the flyout that says a device has connected (Windows only so far). A new one goes
+/// last: an event's index is its row in the settings, on both systems.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     Low,
     Critical,
     Charged,
+    Connected,
 }
 
 impl Event {
-    pub const ALL: [Event; 3] = [Event::Low, Event::Critical, Event::Charged];
+    pub const ALL: [Event; 4] = [Event::Low, Event::Critical, Event::Charged, Event::Connected];
 
-    /// The event's row in the settings: 0, 1, 2.
+    /// The event's row in the settings: 0, 1, 2, 3.
     pub fn index(self) -> usize {
         self as usize
     }
@@ -78,7 +80,12 @@ impl Event {
 
     /// As the macOS app names it in its commands, and the log.
     pub fn name(self) -> &'static str {
-        ["low", "critical", "charged"][self.index()]
+        match self {
+            Event::Low => "low",
+            Event::Critical => "critical",
+            Event::Charged => "charged",
+            Event::Connected => "connected",
+        }
     }
 
     pub fn from_name(name: &str) -> Option<Event> {
@@ -439,8 +446,13 @@ mod tests {
         assert_eq!(list[BREAKS[0]], Choice::Named(NAMED_SOUNDS[0].id));
         assert_eq!(list[BREAKS[1]], Choice::File("b.wav".into()));
         assert_eq!(Event::from_index(2), Some(Event::Charged));
-        assert_eq!(Event::from_index(3), None);
-        assert_eq!(Event::from_name(Event::Critical.name()), Some(Event::Critical));
+        assert_eq!(Event::from_index(3), Some(Event::Connected));
+        assert_eq!(Event::from_index(4), None);
+        for event in Event::ALL {
+            assert_eq!(Event::from_index(event.index() as i32), Some(event));
+            assert_eq!(Event::from_name(event.name()), Some(event));
+        }
+        assert_eq!(Event::from_name("bell"), None);
     }
 
     #[test]

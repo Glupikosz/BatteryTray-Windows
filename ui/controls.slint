@@ -2,7 +2,7 @@
 // what the app has. Tooltips and dropdown lists are drawn on layers above the whole window (see main.slint), so no
 // scroll view clips them; the small shapes that have no glyph are drawn here too.
 
-import { Palette, T, Glyph, Hint } from "theme.slint";
+import { Palette, T, Glyph, Hint, NewBadge } from "theme.slint";
 
 // 40x20 switch that only shows a state: the row it sits in is what gets clicked. The knob slides and the colours
 // cross-fade in 120ms, except for a first value (a switch that appears switched on is on) and while `instant`.
@@ -223,10 +223,13 @@ export component InfoTip inherits Rectangle {
     }
 }
 
-// A row of a settings card: [glyph] label [ⓘ] ... switch. A click anywhere on it flips the switch, except on the ⓘ.
+// A row of a settings card: [glyph] label [new] [ⓘ] ... switch. A click anywhere on it flips the switch, except on
+// the ⓘ.
 export component SwitchRow inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
+    // The "New" badge after the label: a setting new in this version, in a section that isn't (taken away in the next)
+    in property <bool> new;
     // The ⓘ's tooltip ("" = no ⓘ), and what a screen reader calls the ⓘ
     in property <string> hint;
     in property <string> hint-label;
@@ -284,6 +287,10 @@ export component SwitchRow inherits Rectangle {
                 Hint {
                     text: root.caption;
                 }
+            }
+            if root.new: VerticalLayout {
+                alignment: center;
+                NewBadge { }
             }
             if root.hint != "": VerticalLayout {
                 alignment: center;

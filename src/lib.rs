@@ -12,6 +12,8 @@ pub mod alert_view;
 #[cfg(windows)]
 pub mod app;
 pub mod autostart;
+#[cfg(windows)]
+pub mod connect_view;
 pub mod diag;
 pub mod feedback;
 #[cfg(windows)]

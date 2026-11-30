@@ -1,6 +1,6 @@
 //! The Slint side: the compiled windows, the winit backend with the software renderer, and the Win32 touches Slint
 //! has no API for (a window that never takes focus, click-through, translucency, the work area).
-//! The reminder and the overlay get their extended styles the moment Windows creates them (a CBT hook spots their
+//! The reminder, the "connected" flyout and the overlay get their extended styles the moment Windows creates them (a CBT hook spots their
 //! window classes), before they could ever be seen, and keep them: winit writes a window's extended style afresh
 //! whenever it changes the window's state, which Slint does several times after showing it. A layered window is not
 //! drawn until it is given an opacity, so they stay unseen until `set_alpha` - once they stand where they belong.
@@ -30,10 +30,14 @@ pub enum Kind {
     Reminder,
     /// The overlay: as the reminder, and the mouse goes through it to whatever is underneath.
     Overlay,
+    /// The flyout that a device has connected: as the reminder.
+    Connect,
 }
 
-const REMINDER_CLASS: &str = "BatteryTray.Reminder";
+/// The reminder's window class: the "connected" flyout finds the reminder by it, to stand above it.
+pub const REMINDER_CLASS: &str = "BatteryTray.Reminder";
 const OVERLAY_CLASS: &str = "BatteryTray.Overlay";
+const CONNECT_CLASS: &str = "BatteryTray.Connect";
 
 thread_local! {
     static NEXT: Cell<Kind> = const { Cell::new(Kind::Normal) };
@@ -73,6 +77,7 @@ pub fn init() -> Result<(), slint::PlatformError> {
                     .with_window_icon(icon.clone())
                     .with_taskbar_icon(icon),
                 Kind::Reminder => popup(attributes, REMINDER_CLASS),
+                Kind::Connect => popup(attributes, CONNECT_CLASS),
                 // Dark in any mode, as its contents: also the frame Windows 11 draws around a rounded window
                 Kind::Overlay => popup(attributes, OVERLAY_CLASS).with_theme(Some(winit::window::Theme::Dark)),
             }
@@ -88,7 +93,7 @@ fn popup_bits(hwnd: HWND) -> Option<u32> {
     let class = String::from_utf16_lossy(&name[..n.max(0) as usize]);
     let base = WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_LAYERED.0;
     match class.as_str() {
-        REMINDER_CLASS => Some(base),
+        REMINDER_CLASS | CONNECT_CLASS => Some(base),
         OVERLAY_CLASS => Some(base | WS_EX_TRANSPARENT.0),
         _ => None,
     }
@@ -375,6 +380,25 @@ pub fn keep_on_top(window: &slint::Window) {
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
+}
+
+/// Windows' "Animation effects" (Settings > Accessibility > Visual effects): off, a window moved or faded by the app
+/// jumps to its end instead. Asked each time: Slint itself reads it only when one of its windows gets the focus.
+pub fn animations_on() -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut on = BOOL(1);
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut on as *mut BOOL as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    asked.is_err() || on.as_bool()
 }
 
 /// The work area (screen without the taskbar), in physical pixels, of the primary monitor.

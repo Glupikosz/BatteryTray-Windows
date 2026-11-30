@@ -138,6 +138,7 @@ static STRINGS: &[(&str, &str, &str, &str)] = &[
     ("device.unpin", "Открепить", "Unpin", "取消置顶"),
     ("device.hide", "Скрыть из списка", "Hide from the list", "从列表中隐藏"),
     ("device.alerts", "Напоминать о разряде", "Low battery reminders", "低电量提醒"),
+    ("device.connect", "Сообщать о подключении", "Connection notices", "连接通知"),
     ("device.low", "Напомнить ниже", "Remind below", "提醒值"),
     ("device.critical", "Критично ниже", "Critical below", "严重值"),
     ("device.levels.reset", "Вернуть общие", "Use the global levels", "恢复全局值"),
@@ -155,6 +156,9 @@ static STRINGS: &[(&str, &str, &str, &str)] = &[
     // Next to a section that is new in this version; taken away in the version after it
     ("settings.new", "новое", "New", "新"),
     ("alerts.header", "Напоминания", "Reminders", "提醒"),
+    // Windows' name of that tab since it also holds the "charged" notice and the "connected" flyout; the Mac's keeps
+    // "alerts.header"
+    ("notify.header", "Уведомления", "Notifications", "通知"),
     ("alerts.low", "Напоминать, когда заряд ниже", "Remind me when the battery is below", "电量低于此值时提醒"),
     ("alerts.critical", "Критический уровень", "Critical level", "严重低电量"),
     ("alerts.critical.hint", "На этом уровне напоминание появится снова, даже если вы его отложили",
@@ -168,12 +172,14 @@ static STRINGS: &[(&str, &str, &str, &str)] = &[
     ("charged.toggle", "Сообщать, когда зарядка завершена", "Notify when charging is complete", "充电完成时通知"),
     ("charged.hint", "Работает не со всеми устройствами", "Doesn't work with every device", "并非所有设备都支持"),
     ("charged.info", "Для каких устройств это работает", "Which devices this works with", "适用于哪些设备"),
+    ("connect.toggle", "Сообщать о подключении", "Notify when a device connects", "设备连接时通知"),
     ("alerts.test", "Показать пример напоминания", "Show a sample reminder", "显示提醒示例"),
     // The sounds: what each is for, what the lists offer (sounds.rs), what the settings say about a file
     ("sounds.header", "Звуки", "Sounds", "提示音"),
     ("sounds.low", "Низкий заряд", "Low battery", "低电量"),
     ("sounds.critical", "Критический заряд", "Critical battery", "严重低电量"),
     ("sounds.charged", "Зарядка завершена", "Charging complete", "充电完成"),
+    ("sounds.connected", "Подключение", "Device connected", "设备连接"),
     ("sounds.system", "Системный звук", "System sound", "系统提示音"),
     ("sounds.none", "Без звука", "No sound", "无声音"),
     ("sounds.file", "Свой файл…", "Custom file…", "自定义文件…"),
@@ -322,6 +328,16 @@ static STRINGS: &[(&str, &str, &str, &str)] = &[
 
     // Low battery reminder
     ("alert.title", "Пора зарядить", "Time to charge", "该充电了"),
+    // The flyout that a device has connected (Windows, connect_view.rs)
+    ("connect.title", "Подключено", "Connected", "已连接"),
+    ("connect.unknown", "Подключено · заряд пока неизвестен", "Connected · level not known yet", "已连接 · 暂未获取电量"),
+    ("connect.more", "и ещё {0}", "and {0} more", "还有 {0} 个"),
+    ("connect.close", "Закрыть", "Close", "关闭"),
+    // Its right-click menu: one device, then every device (as Settings > Notifications has it)
+    ("connect.device", "Сообщать о {0}", "Notify about {0}", "{0} 连接时通知"),
+    ("connect.settings", "Настройки…", "Settings…", "设置…"),
+    // What a screen reader says when it comes: "Connected: Razer Barracuda X, 64%"
+    ("connect.said", "Подключено: {0}", "Connected: {0}", "已连接：{0}"),
     ("alert.snooze", "Напомнить через {0} мин", "Remind me in {0} min", "{0} 分钟后提醒"),
     ("alert.snooze.tip", "Напомнить позже", "Remind me later", "稍后提醒"),
     ("alert.mute", "Не напоминать до зарядки", "Don't remind me until it's charged", "充电前不再提醒"),
