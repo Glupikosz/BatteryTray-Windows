@@ -261,17 +261,21 @@ export component GeneralPage inherits Page {
                 checked: root.taskbar-strip;
                 toggled(on) => { root.taskbar-strip-changed(on); }
             }
-            // How many, only while they are shown; under the switch's label, not under its glyph
-            if root.taskbar-strip: Divider { }
-            if root.taskbar-strip: ControlRow {
-                padding-left: 48px;
-                text: T.t("taskbar.devices");
-                Dropdown {
-                    min-width: 72px;
-                    label: T.t("taskbar.devices");
-                    options: ["1", "2", "3", "4", "5"];
-                    current: root.taskbar-devices - 1;
-                    selected(i) => { root.taskbar-devices-chosen(i + 1); }
+            // How many, only while they are shown: opens and closes smoothly with the switch, as the reminder's
+            // auto-close does. Under the switch's label, not under its glyph
+            Collapsible {
+                open: root.taskbar-strip;
+                Divider { }
+                ControlRow {
+                    padding-left: 48px;
+                    text: T.t("taskbar.devices");
+                    Dropdown {
+                        min-width: 72px;
+                        label: T.t("taskbar.devices");
+                        options: ["1", "2", "3", "4", "5"];
+                        current: root.taskbar-devices - 1;
+                        selected(i) => { root.taskbar-devices-chosen(i + 1); }
+                    }
                 }
             }
         }
