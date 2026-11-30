@@ -816,21 +816,13 @@ const STATUS_5565_AWAY: u8 = 0x1A;
 
 /// The status request several C-Media dongles share: 55 65 01, answered by 55 65 <level> <status>. Other 55 xx
 /// reports come on the same collection (the HT6 says 55 0A when its headset is switched off).
+/// The 55 is the report ID, also where Windows names none: it gives these dongles' FF90 collection an output report
+/// ID of 0 (the report has no fields it lists), which doesn't make the report unnumbered. An ARDOR GAMING Hide
+/// Wireless dongle took 55 65 01 on such a collection (issue #36), and an MCHOSE X9's refused the same bytes behind
+/// a 00 with "the parameter is incorrect" (issue #62).
 fn status_5565(io: &mut Io, status: Status5565) -> sys::Result<State> {
-    let r = io.ask(&request_5565(io.info().output_report_id), |d| is_5565_reply(d, status), 32, false)?;
+    let r = io.ask(&[0x55, 0x65, 0x01], |d| is_5565_reply(d, status), 32, false)?;
     Ok(r.map_or_else(off, |r| parse_5565(&r, status)))
-}
-
-/// 55 65 01 as the dongle has to get it. The MCHOSE V9 Pro's collection has 55 for a report ID, so the request goes
-/// as it is; a dongle with the same IDs whose collection has no report IDs (an ARDOR GAMING Hide Wireless) gets the
-/// same bytes only behind a 00, as Windows drops the first byte of such a report.
-pub fn request_5565(output_report_id: u8) -> Vec<u8> {
-    let request = [0x55, 0x65, 0x01];
-    if output_report_id == 0 {
-        [&[0x00][..], &request].concat()
-    } else {
-        request.to_vec()
-    }
 }
 
 /// A "55 65" report that answers the request: one with a status this headset is known to send. HeadsetControl takes
@@ -1161,13 +1153,6 @@ mod tests {
         assert_eq!(parse_5565(&[0x55, 0x65, 0x32, 0x02], v9_pro_status), state(true, Some(50), false));
         assert_eq!(parse_5565(&[0x55, 0x65, 0x32, 0x00], v9_pro_status), state(true, Some(50), true));
         assert_eq!(parse_5565(&[0x55, 0x65, 0x00, 0x00], v9_pro_status), off());
-    }
-
-    #[test]
-    fn the_55_65_request_reaches_a_dongle_without_report_ids_whole() {
-        // The V9 Pro's collection has the report ID 55; an ARDOR GAMING Hide Wireless dongle's FF90 has none
-        assert_eq!(request_5565(0x55), [0x55, 0x65, 0x01]);
-        assert_eq!(request_5565(0x00), [0x00, 0x55, 0x65, 0x01]);
     }
 
     #[test]
