@@ -478,6 +478,16 @@ pub fn main() {
     overlay.set_rows(rows(entries.clone(), batterytray::overlay::row_limit(1920.0)));
     render(&window, scale, (420.0, 44.0), &folder.join("overlay.png"));
 
+    // Without names, a device charging with its level unknown: its bolt as close to its icon as after a level
+    let charging = vec![
+        OverlayEntry { show_name: false, level: "49%".into(), ..entries[0].clone() },
+        OverlayEntry { show_name: false, ..entries[1].clone() },
+    ];
+    overlay.set_rows(rows(charging, batterytray::overlay::row_limit(1920.0)));
+    render(&window, scale, (420.0, 44.0), &folder.join("overlay-charging.png"));
+    let size = (overlay.get_content_width(), overlay.get_content_height());
+    render(&window, scale, size, &folder.join("overlay-charging.png"));
+
     // Many devices with their names, on a 1280 px wide screen: the list goes on in the next row
     let many: Vec<OverlayEntry> = (0..7)
         .map(|i| OverlayEntry {
