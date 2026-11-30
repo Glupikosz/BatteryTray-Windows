@@ -1,8 +1,9 @@
-//! Devices as the app shows them and the order the list has them in, and the two decisions made from them: a
-//! finished charge to announce and low battery reminders due.
+//! Devices as the app shows them and the order the list has them in, and the decisions made from them: a finished
+//! charge to announce, low battery reminders due, and devices that have just connected (Windows' flyout).
 
 use crate::reading::{DeviceKind, DeviceReading};
 use crate::settings::AppSettings;
+use chrono::{DateTime, Local};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -189,6 +190,134 @@ impl ChargeDoneWatcher {
             }
         }
         done
+    }
+}
+
+/// Spots devices that come on the air: switched on, connected over Bluetooth, a receiver plugged in, a mouse woken
+/// after a break. Windows shows them in a flyout for a few seconds (connect_view.rs).
+///
+/// What is on the air when the app starts, or right after the computer wakes, is where things stand, not news: all
+/// of it would "connect" at once. A device that drops out for less than `AWAY` (out of range for a moment, a mouse
+/// asleep between two clicks) comes back unannounced. Away is counted from the last look a device was seen on the air
+/// at (before a sleep, the last look before it), or, for one not seen on the air since the app started, from its last
+/// level before then (state.json, as the first look at the device off found it: once it is back the monitor has
+/// written over it). So a device that was on the air just before an update restarted the app is no news either, and
+/// one never seen before is.
+///
+/// Every device is watched whatever the settings say; the app decides at the announcement whether to show it, so a
+/// switch turned on later finds nothing stale. Away times are on the wall clock, which goes on while the computer
+/// sleeps; the short waits are on `Instant`.
+#[derive(Default)]
+pub struct ConnectWatcher {
+    /// On the air at the last look
+    online: HashSet<String>,
+    /// Since when each device not on the air has been away, as far as is known; none for one never seen
+    gone_since: HashMap<String, DateTime<Local>>,
+    /// Nothing is news until then: the computer has just woken
+    quiet_until: Option<Instant>,
+    /// Came on the air and not announced yet
+    pending: Vec<Pending>,
+    /// The wall clock at the last look: a long gap is a sleep nobody announced
+    last_look: Option<DateTime<Local>>,
+    /// The start was over at the last look already
+    was_settled: bool,
+}
+
+/// A device that came on the air and waits for its flyout: when it was seen, and since when it had been away.
+struct Pending {
+    id: String,
+    seen: Instant,
+    since: Option<DateTime<Local>>,
+}
+
+impl ConnectWatcher {
+    /// Gone for at least this long, a device that comes back is announced
+    pub const AWAY: Duration = Duration::from_secs(5 * 60);
+    /// Devices that come within this much of the first one share its flyout
+    pub const GROUP: Duration = Duration::from_secs(2);
+    /// How long a device's level may take after the device itself: a Bluetooth headset's, a mouse a receiver has just
+    /// woken (the monitor's second early poll comes about 5 s after the first, monitor::AFTER_A_CHANGE)
+    pub const LEVEL_WAIT: Duration = Duration::from_secs(6);
+    /// After the computer wakes, devices find their way back by themselves for this long: a Bluetooth headset, the
+    /// providers that poll every minute
+    pub const QUIET_AFTER_RESUME: Duration = Duration::from_secs(60);
+    /// The app looks at least every 30 s (the UPS provider polls that often whatever it finds); a gap this long on
+    /// the wall clock means the computer was asleep
+    const SLEPT_AFTER: Duration = Duration::from_secs(3 * 60);
+
+    /// After every poll. `settled`: every provider has reported at least once since the app started (until then a
+    /// device not reported yet looks the same as one that is off).
+    pub fn observe(&mut self, rows: &[DeviceRow], settled: bool, now: Instant, wall: DateTime<Local>) {
+        let previous = self.last_look.replace(wall);
+        if previous.is_some_and(|last| (wall - last).to_std().is_ok_and(|gap| gap > Self::SLEPT_AFTER)) {
+            self.resumed(now);
+        }
+        // The look at which the start is over is still the start: the devices of the last provider to report are
+        // first seen in it, and they were there all along
+        let quiet = !(settled && self.was_settled) || self.quiet_until.is_some_and(|until| now < until);
+        self.was_settled = settled;
+        let on: HashSet<String> = rows.iter().filter(|r| r.online()).map(|r| r.id.clone()).collect();
+        // Gone since this look: last seen on the air at the one before
+        let last_seen = previous.unwrap_or(wall);
+        for id in self.online.difference(&on) {
+            self.gone_since.entry(id.clone()).or_insert(last_seen);
+        }
+        // Gone again before its flyout came: away as long as before, not from this moment
+        let (kept, dropped): (Vec<Pending>, Vec<Pending>) =
+            std::mem::take(&mut self.pending).into_iter().partition(|p| !quiet && on.contains(&p.id));
+        self.pending = kept;
+        for p in dropped.into_iter().filter(|p| !on.contains(&p.id)) {
+            match p.since {
+                Some(since) => self.gone_since.insert(p.id, since),
+                None => self.gone_since.remove(&p.id),
+            };
+        }
+        // Not seen on the air since the start: away since its last level before it
+        for row in rows.iter().filter(|r| !on.contains(&r.id)) {
+            if let Some(last) = &row.last {
+                self.gone_since.entry(row.id.clone()).or_insert(last.time);
+            }
+        }
+        for row in rows.iter().filter(|r| on.contains(&r.id) && !self.online.contains(&r.id)) {
+            let since = self.gone_since.remove(&row.id);
+            let away = since.is_none_or(|since| (wall - since).to_std().unwrap_or_default() >= Self::AWAY);
+            if !quiet && away && !self.pending.iter().any(|p| p.id == row.id) {
+                self.pending.push(Pending { id: row.id.clone(), seen: now, since });
+            }
+        }
+        self.online = on;
+    }
+
+    /// The computer has woken (the system says so, or the wall clock jumped between two looks).
+    pub fn resumed(&mut self, now: Instant) {
+        self.quiet_until = Some(now + Self::QUIET_AFTER_RESUME);
+        self.pending.clear();
+    }
+
+    /// The devices of one flyout, in the order they came, once `GROUP` has passed since the first of them and each
+    /// has its level or has waited `LEVEL_WAIT` for it; empty while they wait.
+    pub fn ready(&mut self, rows: &[DeviceRow], now: Instant) -> Vec<String> {
+        let Some(first) = self.pending.iter().map(|p| p.seen).min() else { return Vec::new() };
+        if now < first + Self::GROUP {
+            return Vec::new();
+        }
+        let has_level =
+            |id: &str| rows.iter().any(|r| r.id == id && r.current.as_ref().is_some_and(|c| c.level.is_some()));
+        if self.pending.iter().all(|p| has_level(&p.id) || now >= p.seen + Self::LEVEL_WAIT) {
+            self.pending.drain(..).map(|p| p.id).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// When `ready` may have devices without anything new reported: for a timer. None while nothing waits.
+    pub fn next_check(&self, now: Instant) -> Option<Instant> {
+        let first = self.pending.iter().map(|p| p.seen).min()?;
+        let grouped = first + Self::GROUP;
+        if now < grouped {
+            return Some(grouped);
+        }
+        self.pending.iter().map(|p| p.seen + Self::LEVEL_WAIT).max().map(|waited| waited.max(grouped))
     }
 }
 
@@ -539,6 +668,192 @@ mod tests {
         let rows: Vec<String> = rows(devices, &[], &settings).into_iter().map(|r| r.id).collect();
         assert_eq!(rows, by_kind_and_name);
         assert_eq!(rows, ["headset", "mouse", "old", "keys", "pad"]);
+    }
+
+    /// A device as the watcher sees it: on the air or not, with a level or not, last seen with a level at `last`.
+    fn seen(id: &str, online: bool, level: Option<i32>, last: Option<DateTime<Local>>) -> DeviceRow {
+        let r = DeviceReading { online, level, ..DeviceReading::new(id, id, DeviceKind::Headset, "test") };
+        let last = last.map(|time| DeviceReading { online: true, level: Some(50), time, ..r.clone() });
+        DeviceRow { id: id.into(), current: Some(r), last, name: id.into() }
+    }
+
+    /// A watcher that has seen the start: `devices` on the air at the first look, every provider reported.
+    fn started(devices: &[DeviceRow], t: Instant, wall: DateTime<Local>) -> ConnectWatcher {
+        let mut w = ConnectWatcher::default();
+        w.observe(devices, false, t, wall);
+        w.observe(devices, true, t, wall);
+        w
+    }
+
+    #[test]
+    fn what_is_on_the_air_at_the_start_is_no_news() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let mut w = ConnectWatcher::default();
+        let on = [seen("a", true, Some(50), None)];
+        // Before every provider has reported, nothing counts; afterwards what is on the air stays as it is
+        w.observe(&on, false, t, wall);
+        w.observe(&on, true, t, wall);
+        let later = t + Duration::from_secs(10);
+        assert!(w.ready(&on, later).is_empty());
+        assert_eq!(w.next_check(later), None);
+        // A device a slow provider reports only after that still came on the air during the start
+        let mut w = ConnectWatcher::default();
+        w.observe(&[seen("a", false, None, None)], false, t, wall);
+        w.observe(&on, false, t + Duration::from_secs(1), wall);
+        w.observe(&on, true, t + Duration::from_secs(2), wall);
+        assert!(w.ready(&on, later).is_empty());
+    }
+
+    #[test]
+    fn a_device_back_after_five_minutes_is_announced_and_one_back_sooner_is_not() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let on = [seen("a", true, Some(50), None)];
+        let off = [seen("a", false, None, None)];
+        let mut w = started(&on, t, wall);
+        w.observe(&off, true, t, wall);
+        // Back a minute later: a moment out of range, nothing to say
+        w.observe(&on, true, t, wall + chrono::Duration::minutes(1));
+        assert!(w.ready(&on, t + Duration::from_secs(10)).is_empty());
+        // Gone again; the away time runs from the last look it was on the air at, however often the app looks meanwhile
+        w.observe(&off, true, t, wall + chrono::Duration::minutes(2));
+        w.observe(&off, true, t, wall + chrono::Duration::minutes(3));
+        w.observe(&off, true, t, wall + chrono::Duration::minutes(4) + chrono::Duration::seconds(30));
+        w.observe(&off, true, t, wall + chrono::Duration::minutes(6));
+        w.observe(&on, true, t, wall + chrono::Duration::minutes(7));
+        // Its flyout waits for the others that may come with it
+        assert!(w.ready(&on, t + Duration::from_secs(1)).is_empty());
+        assert_eq!(w.next_check(t + Duration::from_secs(1)), Some(t + ConnectWatcher::GROUP));
+        assert_eq!(w.ready(&on, t + ConnectWatcher::GROUP), ["a"]);
+        assert!(w.ready(&on, t + Duration::from_secs(10)).is_empty(), "announced once");
+        // Polls that change nothing change nothing
+        w.observe(&on, true, t, wall + chrono::Duration::minutes(7));
+        assert!(w.ready(&on, t + Duration::from_secs(20)).is_empty());
+    }
+
+    #[test]
+    fn a_device_first_seen_counts_from_its_last_level_before_the_start() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let minute_ago = Some(wall - chrono::Duration::minutes(1));
+        let yesterday = Some(wall - chrono::Duration::days(1));
+        // As the app starts: "a" was on the air a minute before (an update restarted the app), "b" yesterday; both
+        // are off, remembered with their last levels
+        let off = [seen("a", false, None, minute_ago), seen("b", false, None, yesterday)];
+        let mut w = started(&off, t, wall);
+        // They come on the air with a level: the monitor has written this very reading over the remembered one
+        let on = [seen("a", true, Some(50), Some(wall)), seen("b", true, Some(40), Some(wall))];
+        let later = wall + chrono::Duration::seconds(30);
+        w.observe(&on, true, t, later);
+        // "c" was never seen before
+        let all = [on[0].clone(), on[1].clone(), seen("c", true, Some(30), Some(later))];
+        w.observe(&all, true, t, later);
+        assert_eq!(w.ready(&all, t + ConnectWatcher::GROUP), ["b", "c"]);
+    }
+
+    #[test]
+    fn the_look_at_which_the_start_is_over_is_still_the_start() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let mut w = ConnectWatcher::default();
+        w.observe(&[], false, t, wall);
+        // The last provider to report brings its device, online without a level, in the very look that settles
+        let on = [seen("a", true, None, Some(wall - chrono::Duration::days(1)))];
+        w.observe(&on, true, t, wall);
+        assert!(w.ready(&on, t + ConnectWatcher::LEVEL_WAIT).is_empty());
+        // Every provider reported before the app's first look: all of it is where things stand
+        let mut w = ConnectWatcher::default();
+        w.observe(&on, true, t, wall);
+        assert!(w.ready(&on, t + ConnectWatcher::LEVEL_WAIT).is_empty());
+    }
+
+    #[test]
+    fn a_night_asleep_counts_as_away() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let on = [seen("a", true, Some(50), None)];
+        let off = [seen("a", false, None, None)];
+        let mut w = started(&on, t, wall);
+        // The computer sleeps with the headset on; it wakes eight hours later and finds it off
+        let woke = wall + chrono::Duration::hours(8);
+        w.observe(&off, true, t + Duration::from_secs(1), woke);
+        // Switched on two minutes after the wake, the quiet over: it was away all night
+        let back = t + Duration::from_secs(2) + ConnectWatcher::QUIET_AFTER_RESUME;
+        w.observe(&off, true, back - Duration::from_secs(1), woke + chrono::Duration::minutes(1));
+        w.observe(&on, true, back, woke + chrono::Duration::minutes(2));
+        assert_eq!(w.ready(&on, back + ConnectWatcher::GROUP), ["a"]);
+    }
+
+    #[test]
+    fn a_device_gone_for_a_moment_before_its_flyout_keeps_its_time_away() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let on = [seen("a", true, Some(50), None)];
+        let off = [seen("a", false, None, None)];
+        let mut w = started(&on, t, wall);
+        w.observe(&off, true, t, wall);
+        // Six minutes later (the app looking every three) it comes on without a level, drops out at the next poll and
+        // is back at the one after
+        w.observe(&off, true, t, wall + chrono::Duration::minutes(3));
+        let six = wall + chrono::Duration::minutes(6);
+        w.observe(&[seen("a", true, None, None)], true, t, six);
+        w.observe(&off, true, t + Duration::from_secs(5), six + chrono::Duration::seconds(5));
+        let back = t + Duration::from_secs(15);
+        w.observe(&on, true, back, six + chrono::Duration::seconds(15));
+        assert_eq!(w.ready(&on, back + ConnectWatcher::GROUP), ["a"]);
+    }
+
+    #[test]
+    fn a_flyout_waits_for_the_level_and_shows_without_it_in_the_end() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let mut w = started(&[], t, wall);
+        let no_level = [seen("a", true, None, None)];
+        w.observe(&no_level, true, t, wall);
+        assert!(w.ready(&no_level, t + ConnectWatcher::GROUP).is_empty(), "the level may come");
+        assert_eq!(w.next_check(t + ConnectWatcher::GROUP), Some(t + ConnectWatcher::LEVEL_WAIT));
+        // It comes: shown at once
+        let level = [seen("a", true, Some(70), None)];
+        assert_eq!(w.ready(&level, t + Duration::from_secs(3)), ["a"]);
+        // It never comes: shown all the same once the wait is over
+        let mut w = started(&[], t, wall);
+        w.observe(&no_level, true, t, wall);
+        assert_eq!(w.ready(&no_level, t + ConnectWatcher::LEVEL_WAIT), ["a"]);
+    }
+
+    #[test]
+    fn devices_that_come_together_share_a_flyout_and_one_gone_again_is_dropped() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let mut w = started(&[], t, wall);
+        w.observe(&[seen("a", true, Some(50), None)], true, t, wall);
+        let both = [seen("a", true, Some(50), None), seen("b", true, Some(60), None)];
+        w.observe(&both, true, t + Duration::from_secs(1), wall);
+        assert_eq!(w.ready(&both, t + ConnectWatcher::GROUP), ["a", "b"]);
+        // A device gone before its flyout came is not announced
+        let mut w = started(&[], t, wall);
+        w.observe(&[seen("a", true, None, None)], true, t, wall);
+        w.observe(&[seen("a", false, None, None)], true, t + Duration::from_secs(1), wall);
+        assert!(w.ready(&[], t + ConnectWatcher::LEVEL_WAIT).is_empty());
+        assert_eq!(w.next_check(t + ConnectWatcher::LEVEL_WAIT), None);
+    }
+
+    #[test]
+    fn nothing_is_news_for_a_while_after_the_computer_wakes() {
+        let (t, wall) = (Instant::now(), Local::now());
+        let on = [seen("a", true, Some(50), None)];
+        let off = [seen("a", false, None, None)];
+        let mut w = started(&on, t, wall);
+        w.observe(&off, true, t, wall);
+        // The system says it woke; the headset reconnects by itself
+        w.resumed(t + Duration::from_secs(1));
+        w.observe(&on, true, t + Duration::from_secs(5), wall + chrono::Duration::hours(8));
+        assert!(w.ready(&on, t + Duration::from_secs(20)).is_empty());
+        // Nobody said so, but the wall clock jumped: the same
+        let mut w = started(&on, t, wall);
+        w.observe(&off, true, t, wall);
+        w.observe(&on, true, t + Duration::from_secs(30), wall + chrono::Duration::hours(8));
+        assert!(w.ready(&on, t + Duration::from_secs(40)).is_empty());
+        // Once the quiet is over, a device switched on is news again
+        let woke = wall + chrono::Duration::hours(8);
+        w.observe(&off, true, t + Duration::from_secs(60), woke);
+        w.observe(&off, true, t + Duration::from_secs(90), woke + chrono::Duration::minutes(3));
+        let back = t + Duration::from_secs(61) + ConnectWatcher::QUIET_AFTER_RESUME;
+        w.observe(&on, true, back, woke + chrono::Duration::minutes(6));
+        assert_eq!(w.ready(&on, back + ConnectWatcher::GROUP), ["a"]);
     }
 
     #[test]

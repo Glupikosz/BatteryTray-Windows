@@ -4,7 +4,9 @@
 //! Each picture of the main window is a window of its own, so nothing opened or typed for one shows in the next. Its
 //! devices go through the app's own code, in the language asked for.
 
-use batterytray::gui::{self, AlertRow, AlertWindow, MainWindow, OverlayEntry, OverlayWindow};
+use batterytray::gui::{
+    self, AlertRow, AlertWindow, ConnectRow, ConnectWindow, MainWindow, OverlayEntry, OverlayWindow,
+};
 use batterytray::hotkey::{self, Gesture};
 use batterytray::loc::{self, t, tf};
 use batterytray::main_view;
@@ -89,6 +91,9 @@ fn overlay_color(tone: Tone) -> slint::Color {
     let (r, g, b) = tone.rgb(false);
     slint::Color::from_rgb_u8(r, g, b)
 }
+
+/// The height of the "connected" flyout's switch row with its divider, in the notifications' first card
+const CONNECT_ROW: f32 = 49.0;
 
 const BARRACUDA: &str = "razer:barracuda-x";
 const XBOX: &str = "xinput:xbox-wireless-controller";
@@ -207,6 +212,7 @@ pub fn main() {
         main.set_sound_break_b(sounds::BREAKS[1] as i32);
         main.set_sound_none(sound_list.iter().position(|c| *c == sounds::Choice::None).unwrap_or(0) as i32);
         main.set_notify_charged(settings.notify_charged);
+        main.set_notify_connected(settings.notify_connected);
         main.set_overlay_enabled(true);
         let keys: Vec<SharedString> = hotkey::parts(shortcut).into_iter().map(SharedString::from).collect();
         main.set_shortcut_keys(ModelRc::new(VecModel::from(keys)));
@@ -238,6 +244,13 @@ pub fn main() {
     lay_out(&window, scale, size);
     main.invoke_open_menu(BARRACUDA.into());
     render(&window, scale, size, &folder.join("main-devices-menu.png"));
+
+    // With the "connected" flyout on: each device's switch for it, above the reminders'
+    let (main, window) = open(&rows);
+    main.set_notify_connected(true);
+    lay_out(&window, scale, size);
+    main.invoke_open_menu(BARRACUDA.into());
+    render(&window, scale, size, &folder.join("main-devices-menu-connect.png"));
 
     // The menu of a device that is not pinned and not reminded of: "Pin", and nothing below the switch
     let (main, window) = open(&rows);
@@ -338,7 +351,7 @@ pub fn main() {
 
     // The sounds, in a window tall enough for the whole page: a file of the user's that is longer than a sound may be,
     // a sound being played, and silence
-    let tall = (size.0, 940.0);
+    let tall = (size.0, 990.0);
     let with_file = sounds::choices(&["low-battery-voice-line.mp3".into()]);
     let file_labels: Vec<SharedString> =
         with_file.iter().map(|c| c.label()).chain([t("sounds.file")]).map(SharedString::from).collect();
@@ -353,22 +366,29 @@ pub fn main() {
     let (main, window) = open(&rows);
     sounds_page(&main);
     main.set_sound_playing(1);
-    main.set_sound_notes(ModelRc::new(VecModel::from(vec![t("sounds.long").into(), "".into(), "".into()])));
+    main.set_sound_notes(ModelRc::new(VecModel::from(vec![t("sounds.long").into(), "".into(), "".into(), "".into()])));
     render(&window, scale, tall, &folder.join("main-settings-sounds.png"));
+
+    // The "connected" flyout switched on: its row with the "New" badge, and its sound's row under the others
+    let (main, window) = open(&rows);
+    sounds_page(&main);
+    main.set_notify_connected(true);
+    main.set_sound_connected(0);
+    render(&window, scale, (size.0, 1040.0), &folder.join("main-settings-connect.png"));
 
     // A file the app couldn't take, said under its row; the "charged" notice off, and its sound's row with it
     let (main, window) = open(&rows);
     sounds_page(&main);
     main.set_notify_charged(false);
     main.set_sound_refused(0);
-    main.set_sound_notes(ModelRc::new(VecModel::from(vec![t("sounds.error").into(), "".into(), "".into()])));
+    main.set_sound_notes(ModelRc::new(VecModel::from(vec![t("sounds.error").into(), "".into(), "".into(), "".into()])));
     render(&window, scale, tall, &folder.join("main-settings-sounds-refused.png"));
 
     // The list a sound is chosen from, opened by a click on the first row's button
     let (main, window) = open(&rows);
     sounds_page(&main);
     lay_out(&window, scale, tall);
-    let button = slint::LogicalPosition::new(283.0, 510.0);
+    let button = slint::LogicalPosition::new(283.0, 510.0 + CONNECT_ROW);
     window.dispatch_event(WindowEvent::PointerPressed { position: button, button: PointerEventButton::Left });
     window.dispatch_event(WindowEvent::PointerReleased { position: button, button: PointerEventButton::Left });
     render(&window, scale, tall, &folder.join("main-settings-sounds-list.png"));
@@ -378,7 +398,7 @@ pub fn main() {
     let asked = Rc::new(Cell::new(-1));
     let heard = asked.clone();
     main.on_sound_removed(move |index| heard.set(index));
-    let remove = slint::LogicalPosition::new(346.0, 569.0 + 32.0 * (with_file.len() - 1) as f32);
+    let remove = slint::LogicalPosition::new(346.0, 569.0 + CONNECT_ROW + 32.0 * (with_file.len() - 1) as f32);
     window.dispatch_event(WindowEvent::PointerPressed { position: remove, button: PointerEventButton::Left });
     window.dispatch_event(WindowEvent::PointerReleased { position: remove, button: PointerEventButton::Left });
     lay_out(&window, scale, tall);
@@ -442,6 +462,68 @@ pub fn main() {
     lay_out(&window, scale, (376.0, 400.0));
     let height = alert.get_content_height();
     render(&window, scale, (376.0, if height > 10.0 { height } else { 300.0 }), &folder.join("alert-low.png"));
+
+    // The "connected" flyout: one device, one charging, one whose level hasn't come, five at once, and under the
+    // pointer with the pointer on its cross. Its clicks ask for what they should
+    let flyout = |rows: Vec<ConnectRow>, more: &str, file: &str, hover: bool| {
+        let connect = ConnectWindow::new().unwrap();
+        let window = last();
+        gui::setup_texts(&connect.global::<gui::T>());
+        gui::set_theme(&connect, light);
+        connect.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+        connect.set_more(more.into());
+        lay_out(&window, scale, (376.0, 300.0));
+        let height = connect.get_content_height();
+        let size = (376.0, if height > 10.0 { height } else { 66.0 });
+        lay_out(&window, scale, size);
+        if hover {
+            connect.set_hot(true);
+            let cross = slint::LogicalPosition::new(354.0, size.1 / 2.0);
+            window.dispatch_event(WindowEvent::PointerMoved { position: cross });
+        }
+        render(&window, scale, size, &folder.join(file));
+        (connect, window, size)
+    };
+    let row = |glyph: &str, name: &str, level: &str, tone: Tone, charging: bool| ConnectRow {
+        glyph: glyph.into(),
+        name: name.into(),
+        level: level.into(),
+        tone: tone.index(),
+        charging,
+    };
+    let barracuda = row("\u{E7F6}", "Razer Barracuda X", "64%", Tone::Good, false);
+    let shark = row("\u{E962}", "Attack Shark R3", "37%", Tone::Charge, true);
+    let (connect, window, size) = flyout(vec![barracuda.clone()], "", "connect.png", false);
+    let (opened, dismissed, menu) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(-2)));
+    let (o, d, m) = (opened.clone(), dismissed.clone(), menu.clone());
+    connect.on_open(move || o.set(o.get() + 1));
+    connect.on_dismiss(move || d.set(d.get() + 1));
+    connect.on_menu(move |row| m.set(row));
+    let click = |position: slint::LogicalPosition, button: PointerEventButton| {
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        lay_out(&window, scale, size);
+    };
+    click(slint::LogicalPosition::new(354.0, size.1 / 2.0), PointerEventButton::Left);
+    assert_eq!((dismissed.get(), opened.get()), (1, 0), "the cross closes the flyout and opens nothing");
+    click(slint::LogicalPosition::new(120.0, size.1 / 2.0), PointerEventButton::Left);
+    assert_eq!(opened.get(), 1, "a click on the flyout opens the app");
+    click(slint::LogicalPosition::new(120.0, size.1 / 2.0), PointerEventButton::Right);
+    assert_eq!(menu.get(), 0, "a right click on its row names the device in the menu");
+    flyout(vec![shark.clone()], "", "connect-charging.png", false);
+    flyout(
+        vec![row("\u{E7FC}", "Xbox Wireless Controller", "", Tone::Offline, false)],
+        "",
+        "connect-unknown.png",
+        false,
+    );
+    let long = row("\u{E7F6}", "Logitech G PRO X 2 LIGHTSPEED Wireless Gaming Headset", "82%", Tone::Good, false);
+    flyout(vec![long], "", "connect-long.png", false);
+    let rainy = row("\u{E765}", "Rainy 75", "≈48%", Tone::Good, false);
+    let more = tf("connect.more", &[&2]);
+    flyout(vec![barracuda.clone(), shark.clone(), rainy], &more, "connect-many.png", false);
+    flyout(vec![barracuda.clone(), shark], "", "connect-two.png", false);
+    flyout(vec![barracuda], "", "connect-hover.png", true);
 
     let overlay = OverlayWindow::new().unwrap();
     let window = last();

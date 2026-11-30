@@ -109,8 +109,9 @@ export component SettingsScreen inherits Rectangle {
                 checked: root.tab == 0;
                 clicked => { root.tab-clicked(0); }
             }
+            // "Notifications" on Windows, where the tab also holds the "connected" flyout; the Mac's is "Reminders"
             SettingsTab {
-                text: T.t("alerts.header");
+                text: T.t("notify.header");
                 glyph: "\u{EA8F}";
                 checked: root.tab == 1;
                 clicked => { root.tab-clicked(1); }
@@ -502,14 +503,15 @@ component SoundRow inherits VerticalLayout {
     }
 }
 
-// "Reminders": the levels and the repeat interval, each a field and a slider; closing on its own, after a field and a
-// slider's seconds; the finished charge; and, in a card of their own, the sounds: of the reminder at each level and
-// of the "charged" notice, each chosen from the same list
+// "Notifications": the levels and the repeat interval, each a field and a slider; closing on its own, after a field and
+// a slider's seconds; the finished charge; the "connected" flyout; and, in a card of their own, the sounds: of the
+// reminder at each level, of the "charged" notice and of the flyout, each chosen from the same list
 export component RemindersPage inherits Page {
     in property <int> low;
     in property <int> critical;
     in property <int> repeat;
     in property <bool> notify-charged;
+    in property <bool> notify-connected;
     in property <bool> auto-close;
     in property <int> auto-close-seconds;
     // The list every sound is chosen from; its last line, "Custom file…", is no sound: it adds one
@@ -522,7 +524,8 @@ export component RemindersPage inherits Page {
     in property <int> sound-low;
     in property <int> sound-critical;
     in property <int> sound-charged;
-    // The row whose sound is playing (0, 1, 2), and the row whose picked file was refused; -1: none
+    in property <int> sound-connected;
+    // The row whose sound is playing (0 to 3), and the row whose picked file was refused; -1: none
     in property <int> sound-playing: -1;
     in property <int> sound-refused: -1;
     // What is said under each row, "" for nothing
@@ -538,6 +541,7 @@ export component RemindersPage inherits Page {
     // The ✕ of a file of the user's, in any row's list: the place of the file in the list
     callback sound-removed(int);
     callback notify-charged-changed(bool);
+    callback notify-connected-changed(bool);
     callback auto-close-changed(bool);
     callback auto-close-seconds-changed(int);
     callback test-alert();
@@ -731,6 +735,14 @@ export component RemindersPage inherits Page {
                 checked: root.notify-charged;
                 toggled(on) => { root.notify-charged-changed(on); }
             }
+            Divider { }
+            // New in this version: its badge goes in the next one
+            SwitchRow {
+                text: T.t("connect.toggle");
+                new: true;
+                checked: root.notify-connected;
+                toggled(on) => { root.notify-connected-changed(on); }
+            }
         }
     }
     // The sounds are new in 2.4.0: the badge goes in the next version
@@ -797,6 +809,25 @@ export component RemindersPage inherits Page {
                     chosen(i) => { root.sound-chosen(2, i); }
                     removed(i) => { root.sound-removed(i); }
                     preview => { root.sound-preview(2); }
+                }
+            }
+            // The flyout's sound, as the notice's: there while the flyout is
+            Collapsible {
+                open: root.notify-connected;
+                Divider { }
+                SoundRow {
+                    text: T.t("sounds.connected");
+                    options: root.sound-options;
+                    break-a: root.sound-break-a;
+                    break-b: root.sound-break-b;
+                    current: root.sound-connected;
+                    silent: root.sound-connected == root.sound-none;
+                    playing: root.sound-playing == 3;
+                    note: root.sound-notes[3];
+                    refused: root.sound-refused == 3;
+                    chosen(i) => { root.sound-chosen(3, i); }
+                    removed(i) => { root.sound-removed(i); }
+                    preview => { root.sound-preview(3); }
                 }
             }
         }

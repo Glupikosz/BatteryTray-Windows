@@ -90,6 +90,8 @@ struct Shared {
     state: Arc<StateStore>,
     stop: AtomicBool,
     latest: Mutex<Vec<Vec<DeviceReading>>>,
+    /// Which providers have reported at least once: until then their devices look as if they were off
+    polled: Mutex<Vec<bool>>,
     logged: Mutex<HashMap<String, String>>,
     changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -144,6 +146,7 @@ impl Monitor {
             state,
             stop: AtomicBool::new(false),
             latest: Mutex::new(vec![Vec::new(); providers.len()]),
+            polled: Mutex::new(vec![false; providers.len()]),
             logged: Mutex::new(HashMap::new()),
             changed: Box::new(changed),
         });
@@ -238,6 +241,12 @@ impl Monitor {
         self.shared.latest.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten().cloned().collect()
     }
 
+    /// Every provider has reported at least once since the start: from then on a device missing from `current` is
+    /// one that isn't there, not one nobody has looked for yet.
+    pub fn all_polled(&self) -> bool {
+        self.shared.polled.lock().unwrap_or_else(|e| e.into_inner()).iter().all(|&p| p)
+    }
+
     /// Asks every thread to stop and waits for the ones that are between polls.
     pub fn stop(self) {
         self.shared.stop.store(true, Ordering::Relaxed);
@@ -265,6 +274,7 @@ impl Shared {
                 }
             }
             self.latest.lock().unwrap_or_else(|e| e.into_inner())[index] = result;
+            self.polled.lock().unwrap_or_else(|e| e.into_inner())[index] = true;
         }
         (self.changed)();
     }
@@ -305,6 +315,32 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(polls.load(Ordering::SeqCst), 1, "the first poll, then an hour's wait");
         (monitor, polls)
+    }
+
+    /// A provider that hasn't reported yet keeps the start from being over.
+    #[test]
+    fn the_start_is_over_once_every_provider_has_reported() {
+        struct Slow;
+        impl Provider for Slow {
+            fn name(&self) -> &'static str {
+                "slow"
+            }
+            fn poll(&mut self) -> Vec<DeviceReading> {
+                std::thread::sleep(Duration::from_millis(600));
+                Vec::new()
+            }
+            fn delay(&self, _last: &[DeviceReading]) -> Duration {
+                Duration::from_secs(3600)
+            }
+        }
+        let polls = Arc::new(AtomicUsize::new(0));
+        let providers: Vec<Box<dyn Provider>> = vec![Box::new(Counting(polls, false)), Box::new(Slow)];
+        let monitor = Monitor::start(providers, Arc::new(StateStore::empty()), || {});
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!monitor.all_polled(), "the slow one is still at its first poll");
+        std::thread::sleep(Duration::from_millis(800));
+        assert!(monitor.all_polled());
+        monitor.stop();
     }
 
     /// A burst of changes is one round a second later; the next one follows 5 seconds after it.

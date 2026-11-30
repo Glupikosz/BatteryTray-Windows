@@ -34,6 +34,8 @@ export struct DeviceItem {
     low: int,
     critical: int,
     own-levels: bool,
+    // Its switch for the "connected" flyout
+    notify-connected: bool,
 }
 
 // What is going on in the device list, by device id and not in a row: after a reorder a row shows another
@@ -1025,6 +1027,8 @@ export component DeviceMenu inherits Rectangle {
     // The window's general levels, for "Use the global levels · 20% / 10%"
     in property <int> general-low;
     in property <int> general-critical;
+    // The "connected" flyout is on in the settings: the menu has each device's switch for it
+    in property <bool> connect-enabled;
     // A level field has the keyboard focus
     out property <bool> field-focused: low.has-focus || critical.has-focus;
     // A press outside the menu
@@ -1033,6 +1037,7 @@ export component DeviceMenu inherits Rectangle {
     callback pin-toggled();
     callback hide();
     callback alerts-toggled();
+    callback connect-toggled();
     callback low-changed(int);
     callback critical-changed(int);
     // Return applied a level: the window takes the focus back
@@ -1074,7 +1079,7 @@ export component DeviceMenu inherits Rectangle {
         y: max(0px, min(root.height - self.height, self.above
             ? DeviceUi.anchor-y - 2px - self.height
             : DeviceUi.anchor-y + DeviceUi.anchor-height + 2px));
-        width: 264px;
+        width: 280px;
         // As tall as its rows, frame by frame while a block opens or closes
         height: content.preferred-height;
         background: Palette.popup;
@@ -1109,6 +1114,21 @@ export component DeviceMenu inherits Rectangle {
                 padding-bottom: 4px;
                 Divider {
                     background: Palette.popup-stroke;
+                }
+            }
+            if root.connect-enabled: connect := MenuRow {
+                text: T.t("device.connect");
+                glyph: "\u{E957}";
+                accessible-role: switch;
+                accessible-checked: root.device.notify-connected;
+                clicked => { root.connect-toggled(); }
+                VerticalLayout {
+                    alignment: center;
+                    SwitchMark {
+                        checked: root.device.notify-connected;
+                        hovered: connect.hovered;
+                        instant: DeviceUi.menu-instant;
+                    }
                 }
             }
             alerts := MenuRow {

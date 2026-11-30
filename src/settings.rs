@@ -116,6 +116,11 @@ fn is_system_sound(setting: &String) -> bool {
     setting == SYSTEM_SOUND
 }
 
+// What serde hands to `skip_serializing_if` for a switch that is on unless turned off
+fn is_true(on: &bool) -> bool {
+    *on
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct DeviceSettings {
@@ -133,6 +138,10 @@ pub struct DeviceSettings {
     /// nobody pinned looks in the file as it always did.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// Windows: the flyout says when this device connects, while the general switch (`notify_connected`) is on. On
+    /// unless turned off in its menu or the flyout's, and written only then.
+    #[serde(skip_serializing_if = "is_true")]
+    pub notify_connected: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -146,6 +155,7 @@ impl Default for DeviceSettings {
             low_percent: None,
             critical_percent: None,
             pinned: false,
+            notify_connected: true,
             extra: Map::new(),
         }
     }
@@ -161,22 +171,28 @@ pub struct AppSettings {
     /// written for those versions, false when the reminder has no sound at either level, and read from a file that
     /// doesn't name the sounds yet.
     pub sound: bool,
-    /// What sounds when the reminder comes at the reminder level, when it comes at the critical level, and with the
-    /// notice that a device has finished charging: "system", "none", one of the system's sounds by name or "file:<name>" for
-    /// a file in the Sounds folder (sounds.rs). Written only when it isn't the system's sound: a file of someone who
-    /// never chose a sound looks as it always did.
+    /// What sounds when the reminder comes at the reminder level, when it comes at the critical level, with the
+    /// notice that a device has finished charging and with the flyout that a device has connected: "system", "none",
+    /// one of the system's sounds by name or "file:<name>" for a file in the Sounds folder (sounds.rs). Written only
+    /// when it isn't the system's sound: a file of someone who never chose a sound looks as it always did.
     #[serde(skip_serializing_if = "is_system_sound")]
     pub sound_low: String,
     #[serde(skip_serializing_if = "is_system_sound")]
     pub sound_critical: String,
     #[serde(skip_serializing_if = "is_system_sound")]
     pub sound_charged: String,
+    #[serde(skip_serializing_if = "is_system_sound")]
+    pub sound_connected: String,
     /// "ru", "en", "zh", or "auto" to follow Windows.
     pub language: String,
     /// "light", "dark", or "auto" to follow the system's mode.
     pub theme: String,
     /// A Windows notification when a device finishes charging.
     pub notify_charged: bool,
+    /// Windows: a flyout in the corner of the screen when a device connects (connect_view.rs). Off unless turned on,
+    /// and written only then: it is a window of the app's that nobody should get unasked with an update.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub notify_connected: bool,
     /// The low battery reminder closes on its own after `auto_close_seconds`, as if snoozed (the default); off, it
     /// waits for an answer.
     pub auto_close: bool,
@@ -229,9 +245,11 @@ impl Default for AppSettings {
             sound_low: SYSTEM_SOUND.into(),
             sound_critical: SYSTEM_SOUND.into(),
             sound_charged: SYSTEM_SOUND.into(),
+            sound_connected: SYSTEM_SOUND.into(),
             language: AUTO.into(),
             theme: AUTO.into(),
             notify_charged: true,
+            notify_connected: false,
             auto_close: true,
             auto_close_seconds: 10,
             auto_update: true,
@@ -344,9 +362,11 @@ impl AppSettings {
                 "SoundLow" => set(&mut s.sound_low, v.as_str().map(str::to_string)),
                 "SoundCritical" => set(&mut s.sound_critical, v.as_str().map(str::to_string)),
                 "SoundCharged" => set(&mut s.sound_charged, v.as_str().map(str::to_string)),
+                "SoundConnected" => set(&mut s.sound_connected, v.as_str().map(str::to_string)),
                 "Language" => set(&mut s.language, v.as_str().map(str::to_string)),
                 "Theme" => set(&mut s.theme, v.as_str().map(str::to_string)),
                 "NotifyCharged" => set(&mut s.notify_charged, v.as_bool()),
+                "NotifyConnected" => set(&mut s.notify_connected, v.as_bool()),
                 "AutoClose" => set(&mut s.auto_close, v.as_bool()),
                 "AutoCloseSeconds" => set(&mut s.auto_close_seconds, int(v)),
                 "AutoUpdate" => set(&mut s.auto_update, v.as_bool()),
@@ -442,7 +462,8 @@ impl AppSettings {
             self.overlay_corner = 1;
         }
         // A sound is one the app knows; anything else (a hand edit, a later version's sound) is the system's
-        for sound in [&mut self.sound_low, &mut self.sound_critical, &mut self.sound_charged] {
+        for sound in [&mut self.sound_low, &mut self.sound_critical, &mut self.sound_charged, &mut self.sound_connected]
+        {
             *sound = Choice::parse(sound).setting();
         }
         self.sound = self.reminder_sounds();
@@ -562,6 +583,7 @@ impl AppSettings {
             Event::Low => &self.sound_low,
             Event::Critical => &self.sound_critical,
             Event::Charged => &self.sound_charged,
+            Event::Connected => &self.sound_connected,
         })
     }
 
@@ -571,6 +593,7 @@ impl AppSettings {
             Event::Low => self.sound_low = setting,
             Event::Critical => self.sound_critical = setting,
             Event::Charged => self.sound_charged = setting,
+            Event::Connected => self.sound_connected = setting,
         }
         self.sound = self.reminder_sounds();
     }
@@ -648,6 +671,7 @@ fn device_from(fields: &Map<String, Value>) -> (DeviceSettings, bool) {
             "LowPercent" => v.is_null() || set(&mut d.low_percent, int(v).map(Some)),
             "CriticalPercent" => v.is_null() || set(&mut d.critical_percent, int(v).map(Some)),
             "Pinned" => set(&mut d.pinned, v.as_bool()),
+            "NotifyConnected" => set(&mut d.notify_connected, v.as_bool()),
             _ => {
                 d.extra.insert(key.clone(), v.clone());
                 true
@@ -843,6 +867,31 @@ mod tests {
         let (on, clean) = AppSettings::from_value(&serde_json::json!({ "TaskbarStrip": true }));
         assert!(clean && on.taskbar_strip);
         assert!(serde_json::to_string(&on).unwrap().contains("\"TaskbarStrip\":true"));
+    }
+
+    #[test]
+    fn the_connect_flyout_is_off_until_turned_on_and_on_for_every_device() {
+        let mut s = AppSettings::default();
+        assert!(!s.notify_connected && s.device("a").notify_connected);
+        assert_eq!(s.sound_for(Event::Connected), Choice::System);
+        // Nobody who never touched it finds a new key in the file, a device's entry included
+        s.device_mut("a").pinned = true;
+        let text = serde_json::to_string(&s).unwrap();
+        assert!(!text.contains("NotifyConnected") && !text.contains("SoundConnected"), "{text}");
+
+        // On, a device turned off, a sound chosen: each written once and read back as it was
+        s.notify_connected = true;
+        s.device_mut("a").notify_connected = false;
+        s.set_sound(Event::Connected, &Choice::None);
+        let value = serde_json::to_value(&s).unwrap();
+        assert_eq!(value["NotifyConnected"], serde_json::json!(true));
+        assert_eq!(value["SoundConnected"], serde_json::json!("none"));
+        assert_eq!(value["Devices"]["a"]["NotifyConnected"], serde_json::json!(false));
+        let (again, clean) = AppSettings::from_value(&value);
+        assert!(clean && again == s && again.extra.is_empty() && again.device("a").extra.is_empty());
+        assert!(!again.device("a").notify_connected && again.device("b").notify_connected);
+        // The reminder's old sound switch has nothing to do with it
+        assert!(again.sound);
     }
 
     #[test]
@@ -1099,17 +1148,21 @@ mod tests {
     #[test]
     fn the_new_keys_never_land_in_extra() {
         // Each read by its own arm: a key left to `extra` as well would be written twice
-        let text = r#"{ "AutostartBannerDismissed": true, "DeviceOrder": ["b", "a"],
-            "Devices": { "a": { "Name": null, "Hidden": false, "Alerts": true, "Pinned": true } } }"#;
+        let text = r#"{ "AutostartBannerDismissed": true, "DeviceOrder": ["b", "a"], "NotifyConnected": true,
+            "SoundConnected": "none",
+            "Devices": { "a": { "Name": null, "Hidden": false, "Alerts": true, "Pinned": true,
+                "NotifyConnected": false } } }"#;
         let (s, clean) = AppSettings::from_value(&parse_lenient(text).unwrap());
         assert!(clean);
         assert!(s.extra.is_empty() && s.device("a").extra.is_empty());
         assert!(s.autostart_banner_dismissed && s.is_pinned("a") && !s.is_pinned("b"));
         assert_eq!(s.device_order, ["b", "a"]);
         let written = serde_json::to_string_pretty(&s).unwrap();
-        for key in ["\"Pinned\"", "\"DeviceOrder\"", "\"AutostartBannerDismissed\""] {
+        for key in ["\"Pinned\"", "\"DeviceOrder\"", "\"AutostartBannerDismissed\"", "\"SoundConnected\""] {
             assert_eq!(written.matches(key).count(), 1, "{key} in {written}");
         }
+        // Once at the top and once in the device's entry
+        assert_eq!(written.matches("\"NotifyConnected\"").count(), 2, "{written}");
     }
 
     #[test]

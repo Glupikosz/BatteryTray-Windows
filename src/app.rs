@@ -7,13 +7,14 @@
 
 use crate::alert_view::AlertView;
 use crate::autostart::{self, BACKGROUND_SWITCH};
+use crate::connect_view::{self, ConnectView, MenuChoice, Shown};
 use crate::hotkey::Gesture;
 use crate::loc::{self, t, tf};
 use crate::main_view::MainView;
 use crate::monitor::Monitor;
 use crate::overlay::{Overlay, Rect};
 use crate::reading::DeviceReading;
-use crate::rows::{self, AlertManager, ChargeDoneWatcher, DeviceRow};
+use crate::rows::{self, AlertManager, ChargeDoneWatcher, ConnectWatcher, DeviceRow};
 use crate::settings::{AppSettings, DesktopWidget, WidgetKind, WidgetSize, DESKTOP_WIDGETS};
 use crate::sound_player::{self, Player};
 use crate::sounds::{self, Choice};
@@ -37,8 +38,8 @@ use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
     FindWindowExW, PostMessageW, RegisterClassExW, RegisterWindowMessageW, ASFW_ANY, HWND_MESSAGE, MSGFLT_ALLOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CONTEXTMENU, WM_DEVICECHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP,
-    WM_RBUTTONUP, WNDCLASSEXW,
+    PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CONTEXTMENU,
+    WM_DEVICECHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
 const WM_APP_TRAY: u32 = WM_APP + 2;
@@ -46,6 +47,11 @@ const ACTIVATOR_TITLE: PCWSTR = w!("BatteryTray.Activator");
 const CLASS_NAME: PCWSTR = w!("BatteryTray.Window");
 
 static DEVICES_PENDING: AtomicBool = AtomicBool::new(false);
+/// A provider whose first poll never ends doesn't keep the "connected" flyout from working for good: after this long
+/// the start is over all the same
+const START_AT_MOST: Duration = Duration::from_secs(60);
+/// The made-up device of the flyout's example when no device is on the air: its menu names no device
+const SAMPLE_ID: &str = "\u{0}sample";
 static OPEN_MESSAGE: OnceLock<u32> = OnceLock::new();
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 
@@ -250,6 +256,15 @@ pub struct App {
     tooltip: String,
     charge_done: ChargeDoneWatcher,
     alerts: AlertManager,
+    /// Devices that come on the air, for the "connected" flyout
+    connects: ConnectWatcher,
+    /// The "connected" flyout in sight, or fading out
+    connect: Option<ConnectView>,
+    /// The next look at the devices that came on the air: once their group is complete and their levels are in
+    connect_timer: slint::Timer,
+    /// Lets the flyout go once it has faded out
+    connect_gone_timer: slint::Timer,
+    started: Instant,
     updates: Option<UpdateService>,
     update_events: Receiver<Event>,
     single: Option<SingleInstance>,
@@ -333,6 +348,11 @@ impl App {
             tooltip: String::new(),
             charge_done: ChargeDoneWatcher::default(),
             alerts: AlertManager::default(),
+            connects: ConnectWatcher::default(),
+            connect: None,
+            connect_timer: slint::Timer::default(),
+            connect_gone_timer: slint::Timer::default(),
+            started: Instant::now(),
             updates: Some(updates),
             update_events,
             single: Some(single),
@@ -409,6 +429,15 @@ impl App {
         self.show_main(true);
     }
 
+    /// The settings on the notifications' tab: "Settings…" in the "connected" flyout's menu.
+    pub fn open_notification_settings(&mut self) {
+        self.show_main(true);
+        // After the reset, which puts every opening on the first tab
+        if let Some(view) = &self.main {
+            view.ui.set_settings_tab(1);
+        }
+    }
+
     fn show_main(&mut self, settings: bool) {
         if self.stopping {
             return;
@@ -468,7 +497,8 @@ impl App {
     /// An automatic update waits while a window of the app is open, so it never vanishes from under the user.
     fn sync_window_open(&self) {
         if let Some(u) = &self.updates {
-            u.set_window_open(self.main.is_some() || self.alert.is_some() || self.overlay.is_timed_visible());
+            let flyout = self.connect.as_ref().is_some_and(|c| !c.gone());
+            u.set_window_open(self.main.is_some() || self.alert.is_some() || flyout || self.overlay.is_timed_visible());
         }
     }
 
@@ -565,6 +595,9 @@ impl App {
         for alert in [&self.alert, &self.test_alert].into_iter().flatten() {
             alert.ui.global::<gui::T>().set_lang(loc::current().into());
         }
+        if let Some(connect) = &mut self.connect {
+            connect.set_language();
+        }
         self.overlay.set_language();
         self.settings_changed();
         self.refresh_now(); // the devices' details come from the providers
@@ -635,8 +668,17 @@ impl App {
         self.overlay.place(obstruction);
     }
 
+    /// What the overlay stays clear of in the corner: the reminder, and the "connected" flyout above it.
     fn alert_bounds(&self) -> Option<Rect> {
-        self.alert.as_ref().and_then(|a| a.bounds())
+        let reminder = self.alert.as_ref().and_then(|a| a.bounds());
+        let flyout = self.connect.as_ref().and_then(|c| c.bounds());
+        match (reminder, flyout) {
+            (Some(a), Some(b)) => {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                Some(Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y })
+            }
+            (one, other) => one.or(other),
+        }
     }
 
     fn on_devices_changed(&mut self) {
@@ -653,6 +695,7 @@ impl App {
         self.evaluate_alerts();
         self.announce_charged();
         let rows = self.rows();
+        self.announce_connected(&rows);
         let obstruction = self.alert_bounds();
         self.overlay.refresh(&rows, &self.settings, obstruction);
         self.state.save_if_dirty();
@@ -680,6 +723,236 @@ impl App {
         if announced && !matches!(choice, Choice::System | Choice::None) && sound_player::notices_are_shown() {
             self.play(sounds::Event::Charged);
         }
+    }
+
+    /// Devices that came on the air (rows::ConnectWatcher): the flyout says so, as the settings want it.
+    fn announce_connected(&mut self, rows: &[DeviceRow]) {
+        let settled = self.monitor.as_ref().is_some_and(|m| m.all_polled()) || self.started.elapsed() > START_AT_MOST;
+        self.connects.observe(rows, settled, Instant::now(), chrono::Local::now());
+        self.show_connected(rows);
+    }
+
+    /// The flyout of the devices whose group is complete, if any; the one in sight kept up to date; the next look.
+    fn show_connected(&mut self, rows: &[DeviceRow]) {
+        if self.stopping {
+            return;
+        }
+        let now = Instant::now();
+        let ready = self.connects.ready(rows, now);
+        self.refresh_connect(rows);
+        if !ready.is_empty() {
+            // A reminder about the device says its name and level already
+            let reminded = self.alert.as_ref().map(|a| a.ids()).unwrap_or_default();
+            let quiet = !sound_player::notices_are_shown();
+            let mut shown = Vec::new();
+            for row in ready.iter().filter_map(|id| rows.iter().find(|r| &r.id == id)) {
+                let ds = self.settings.device(&row.id);
+                let level = row.current.as_ref().and_then(|c| c.level).map(|l| format!(" {l}%")).unwrap_or_default();
+                let why_not = if !self.settings.notify_connected {
+                    Some("turned off")
+                } else if ds.hidden || !ds.notify_connected {
+                    Some("off for this device")
+                } else if reminded.contains(&row.id) {
+                    Some("the reminder says it")
+                } else if quiet {
+                    // A full-screen game, a presentation, Do not disturb, a locked screen: dropped, not kept for later
+                    Some("Windows holds notices back")
+                } else {
+                    None
+                };
+                match why_not {
+                    None => {
+                        log::write(&format!("connected: {}{level}", row.name));
+                        shown.push(shown_of(row, &self.settings));
+                    }
+                    Some(why) => log::write(&format!("connected: {}{level}, not shown: {why}", row.name)),
+                }
+            }
+            if !shown.is_empty() {
+                self.flyout(shown);
+            }
+        }
+        match self.connects.next_check(now) {
+            Some(at) => {
+                self.connect_timer.start(slint::TimerMode::SingleShot, at.saturating_duration_since(now), || {
+                    with_app(|app| {
+                        let rows = app.rows();
+                        app.show_connected(&rows);
+                    });
+                })
+            }
+            None => self.connect_timer.stop(),
+        }
+    }
+
+    /// Shows devices in the flyout: added to the one in sight, or in a new one, with its sound.
+    fn flyout(&mut self, devices: Vec<Shown>) {
+        if let Some(connect) = self.connect.as_mut().filter(|c| !c.closing()) {
+            let mut all = connect.shown().to_vec();
+            let new: Vec<Shown> = devices.into_iter().filter(|d| !all.iter().any(|a| a.id == d.id)).collect();
+            all.extend(new.iter().cloned());
+            connect.set(all);
+            connect.announce_added(&new);
+            return;
+        }
+        let view = ConnectView::new(
+            || {
+                with_app(|app| {
+                    app.close_connect();
+                    app.open();
+                });
+            },
+            || {
+                with_app(|app| app.close_connect());
+            },
+            |row| {
+                // The menu runs its own loop, with the app's state free; the device is named before it opens
+                let Some((owner, device)) = with_app(|app| app.connect_menu_target(row)) else { return };
+                with_app(|app| app.hold_connect(true));
+                let choice = connect_view::show_menu(owner, device.as_ref().map(|(_, name, on)| (name.as_str(), *on)));
+                with_app(|app| {
+                    app.hold_connect(false);
+                    app.connect_menu_chosen(device.map(|(id, _, on)| (id, on)), choice);
+                });
+            },
+        );
+        let mut view = match view {
+            Ok(view) => view,
+            Err(e) => {
+                log::write(&format!("cannot open the connected flyout: {e}"));
+                return;
+            }
+        };
+        view.set(devices);
+        view.show();
+        if let Some(old) = self.connect.replace(view) {
+            old.hide_now();
+        }
+        self.connect_gone_timer.stop();
+        self.sync_window_open();
+        self.overlay_place();
+        // A reminder's sound that has just started goes on: the flyout comes along silently then
+        if !self.sound_timer.running() {
+            self.play(sounds::Event::Connected);
+        }
+    }
+
+    /// The flyout in sight follows its devices: a level that came late, a charge that started.
+    fn refresh_connect(&mut self, rows: &[DeviceRow]) {
+        let Some(connect) = self.connect.as_mut().filter(|c| !c.closing()) else { return };
+        let fresh: Vec<Shown> = connect
+            .shown()
+            .iter()
+            .map(|s| match rows.iter().find(|r| r.id == s.id && r.online()) {
+                Some(row) => shown_of(row, &self.settings),
+                None => s.clone(),
+            })
+            .collect();
+        if fresh != connect.shown() {
+            connect.set(fresh);
+        }
+    }
+
+    /// The flyout fades out; the app lets it go once it has.
+    fn close_connect(&mut self) {
+        let Some(connect) = &self.connect else { return };
+        connect.close();
+        self.connect_gone_timer.start(slint::TimerMode::SingleShot, Duration::from_millis(400), || {
+            with_app(|app| {
+                if app.connect.as_ref().is_some_and(|c| c.gone()) {
+                    app.connect = None;
+                    app.sync_window_open();
+                    app.overlay_place();
+                }
+            });
+        });
+    }
+
+    /// Who owns the flyout's menu (the hidden window: the flyout itself is never activated) and the device it names,
+    /// with its switch: the one in the row right-clicked, or the only one; none for the example's made-up mouse.
+    fn connect_menu_target(&self, row: i32) -> (HWND, Option<(String, String, bool)>) {
+        let shown = self.connect.as_ref().map(|c| c.shown()).unwrap_or_default();
+        let device = match usize::try_from(row) {
+            Ok(i) => shown.get(i),
+            Err(_) if shown.len() == 1 => shown.first(),
+            Err(_) => None,
+        };
+        let device = device.filter(|d| d.id != SAMPLE_ID);
+        (self.window, device.map(|d| (d.id.clone(), d.name.clone(), self.settings.device(&d.id).notify_connected)))
+    }
+
+    fn hold_connect(&self, held: bool) {
+        if let Some(connect) = &self.connect {
+            connect.hold(held);
+        }
+    }
+
+    /// What was chosen in the flyout's menu: a switch turned off closes it, as it would have said nothing then.
+    fn connect_menu_chosen(&mut self, device: Option<(String, bool)>, choice: Option<MenuChoice>) {
+        match choice {
+            Some(MenuChoice::Open) => {
+                self.close_connect();
+                self.open();
+            }
+            Some(MenuChoice::Device) => {
+                if let Some((id, on)) = device {
+                    log::write(&format!("connected flyout: turned {} for a device", if on { "off" } else { "on" }));
+                    self.edit(|s| s.device_mut(&id).notify_connected = !on);
+                }
+                self.close_connect();
+            }
+            Some(MenuChoice::All) => {
+                log::write("connected flyout: turned off");
+                self.edit(|s| s.notify_connected = false);
+                self.close_connect();
+            }
+            Some(MenuChoice::Settings) => {
+                self.close_connect();
+                self.open_notification_settings();
+            }
+            None => {}
+        }
+    }
+
+    /// The settings' switch of the flyout: turned on, it shows at once what it will look like, with a device that is
+    /// on the air (or a mouse when none is), and its sound.
+    pub fn set_notify_connected(&mut self, on: bool) {
+        self.edit(|s| s.notify_connected = on);
+        if !on {
+            if self.connect.is_some() {
+                self.close_connect();
+            }
+            return;
+        }
+        let rows = self.rows();
+        // A device the flyout would name: not hidden, its own switch on
+        let online: Vec<&DeviceRow> = rows
+            .iter()
+            .filter(|r| {
+                r.online() && {
+                    let ds = self.settings.device(&r.id);
+                    !ds.hidden && ds.notify_connected
+                }
+            })
+            .collect();
+        let sample = online
+            .iter()
+            .find(|r| r.current.as_ref().is_some_and(|c| c.level.is_some()))
+            .or(online.first())
+            .map(|r| shown_of(r, &self.settings))
+            .unwrap_or_else(|| Shown {
+                id: SAMPLE_ID.into(),
+                name: t("name.mouse"),
+                kind: crate::reading::DeviceKind::Mouse,
+                level: Some(64),
+                estimate: false,
+                charging: false,
+                tone: view::Tone::Good,
+            });
+        if let Some(old) = self.connect.take() {
+            old.hide_now();
+        }
+        self.flyout(vec![sample]);
     }
 
     fn evaluate_alerts(&mut self) {
@@ -1088,6 +1361,9 @@ impl App {
         for alert in [&self.alert, &self.test_alert].into_iter().flatten() {
             alert.follow_theme();
         }
+        if let Some(connect) = &self.connect {
+            connect.follow_theme();
+        }
     }
 
     fn on_update_events(&mut self) {
@@ -1167,6 +1443,11 @@ impl App {
         self.settings.save();
         self.close_alert();
         self.test_alert = None;
+        self.connect_timer.stop();
+        self.connect_gone_timer.stop();
+        if let Some(connect) = self.connect.take() {
+            connect.hide_now();
+        }
         self.main = None;
         self.strip = None;
         self.widgets = None;
@@ -1175,6 +1456,22 @@ impl App {
             let _ = DestroyWindow(self.activator);
         }
         self.single = None;
+    }
+}
+
+/// A device as the "connected" flyout names it.
+fn shown_of(row: &DeviceRow, s: &AppSettings) -> Shown {
+    let current = row.current.as_ref();
+    let level = current.and_then(|c| c.level);
+    let charging = current.is_some_and(|c| c.charging);
+    Shown {
+        id: row.id.clone(),
+        name: row.name.clone(),
+        kind: row.kind(),
+        level,
+        estimate: current.is_some_and(|c| c.estimate),
+        charging,
+        tone: view::level_tone(level, charging, row.online(), &row.id, s),
     }
 }
 
@@ -1262,6 +1559,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
             });
             // Answered as Windows would: nothing here is a reason to refuse a device's removal
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        }
+        // The computer has woken: devices find their way back by themselves for a while, which is no news (both
+        // messages may come for one wake)
+        WM_POWERBROADCAST => {
+            if matches!(wparam.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) {
+                later(|app| app.connects.resumed(Instant::now()));
+            }
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
         WM_ENDSESSION if wparam.0 != 0 => {

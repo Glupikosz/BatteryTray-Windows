@@ -94,6 +94,8 @@ pub struct DeviceView {
     pub low: i32,
     pub critical: i32,
     pub own_levels: bool,
+    /// Windows: the "connected" flyout is shown for this device (its menu's switch)
+    pub notify_connected: bool,
 }
 
 /// The device list as the window shows it, block by block.
@@ -201,6 +203,7 @@ pub fn device_view(row: &DeviceRow, s: &AppSettings, now: DateTime<Local>) -> De
         low: s.low_for(&row.id),
         critical: s.critical_for(&row.id),
         own_levels: ds.low_percent.is_some() || ds.critical_percent.is_some(),
+        notify_connected: ds.notify_connected,
     }
 }
 
