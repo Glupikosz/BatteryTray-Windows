@@ -1,42 +1,22 @@
-//! Shows the reminder window, the "connected" flyout and the overlay the way the app does - created, filled and shown
-//! from a callback the event loop runs for a polling thread - and prints where their windows really are every 5 ms, for
-//! 2.5 s, with their extended styles: `cargo run --example popup_probe`. For catching a popup that jumps when it opens,
-//! can be clicked or takes focus. The flyout comes first, alone in its corner, sliding in; the reminder comes 0.6 s
-//! later and the flyout moves up above it; at 1.3 s a second device joins the flyout. The overlay opens with seven
-//! named devices, enough for a second row, and is left with one after 1.7 s: for catching a panel that doesn't follow
-//! its contents' size, either way.
+//! Shows the reminder window and the overlay the way the app does - created, filled and shown from a callback the
+//! event loop runs for a polling thread - and prints where their windows really are every 5 ms, for 2.5 s, with their
+//! extended styles: `cargo run --example popup_probe`. For catching a popup that jumps when it opens, can be clicked
+//! or takes focus. The overlay opens with seven named devices, enough for a second row, and is left with one after
+//! 1.7 s: for catching a panel that doesn't follow its contents' size, either way.
 
 use batterytray::alert_view::AlertView;
-use batterytray::connect_view::{ConnectView, Shown};
 use batterytray::gui;
 use batterytray::reading::DeviceKind;
 use batterytray::rows::AlertItem;
-use batterytray::view::Tone;
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetLayeredWindowAttributes, GetWindowRect, IsWindowVisible,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetLayeredWindowAttributes, GetWindowRect, IsWindowVisible};
 
 thread_local! {
     static VIEW: RefCell<Option<AlertView>> = const { RefCell::new(None) };
     static OVERLAY: RefCell<Option<batterytray::overlay::Overlay>> = const { RefCell::new(None) };
-    static CONNECT: RefCell<Option<ConnectView>> = const { RefCell::new(None) };
-}
-
-/// A device the flyout names
-fn shown(id: &str, name: &str, kind: DeviceKind, level: i32) -> Shown {
-    Shown {
-        id: id.into(),
-        name: name.into(),
-        kind,
-        level: Some(level),
-        estimate: false,
-        charging: false,
-        tone: Tone::Good,
-    }
 }
 
 fn describe(window: &slint::Window) -> Option<String> {
@@ -63,10 +43,8 @@ fn describe(window: &slint::Window) -> Option<String> {
         .filter(|(bit, _)| ex & bit != 0)
         .map(|(_, name)| *name)
         .collect();
-    // A popup that has the keyboard has taken it from the app the user was in
-    let focused = if unsafe { GetForegroundWindow() } == h { " FOCUSED" } else { "" };
     Some(format!(
-        "({}, {}) {}x{} visible={visible} drawn alpha={alpha} [{}]{focused}",
+        "({}, {}) {}x{} visible={visible} drawn alpha={alpha} [{}]",
         r.left,
         r.top,
         r.right - r.left,
@@ -109,21 +87,6 @@ pub fn main() {
         std::thread::sleep(Duration::from_millis(100));
         let _ = slint::invoke_from_event_loop(move || {
             println!("{:>5} ms  created, filled and shown from invoke_from_event_loop", start.elapsed().as_millis());
-            let mut connect = ConnectView::new(|| {}, || {}, |_| {}).unwrap();
-            connect.set(vec![shown("h", "Razer Barracuda X", DeviceKind::Headset, 64)]);
-            connect.show();
-            CONNECT.with(|c| *c.borrow_mut() = Some(connect));
-
-            // And the overlay's preview, the same way
-            let mut overlay = batterytray::overlay::Overlay::new(Default::default());
-            overlay.apply_settings(&settings());
-            overlay.preview(&devices(7), &settings(), None);
-            OVERLAY.with(|o| *o.borrow_mut() = Some(overlay));
-        });
-        // The reminder comes while the flyout is up: the flyout moves above it
-        std::thread::sleep(Duration::from_millis(600));
-        let _ = slint::invoke_from_event_loop(move || {
-            println!("{:>5} ms  the reminder comes", start.elapsed().as_millis());
             let mut view = AlertView::new(|| {}, || {}).unwrap();
             view.set_items(
                 vec![AlertItem {
@@ -138,18 +101,12 @@ pub fn main() {
             );
             view.show();
             VIEW.with(|v| *v.borrow_mut() = Some(view));
-        });
-        // A second device joins the flyout: it grows, and stays above the reminder
-        std::thread::sleep(Duration::from_millis(600));
-        let _ = slint::invoke_from_event_loop(move || {
-            println!("{:>5} ms  a second device connects", start.elapsed().as_millis());
-            CONNECT.with(|c| {
-                if let Some(c) = c.borrow_mut().as_mut() {
-                    let mut both = c.shown().to_vec();
-                    both.push(shown("m", "Attack Shark R3", DeviceKind::Mouse, 37));
-                    c.set(both);
-                }
-            });
+
+            // And the overlay's preview, the same way
+            let mut overlay = batterytray::overlay::Overlay::new(Default::default());
+            overlay.apply_settings(&settings());
+            overlay.preview(&devices(7), &settings(), None);
+            OVERLAY.with(|o| *o.borrow_mut() = Some(overlay));
         });
     });
 
@@ -159,15 +116,9 @@ pub fn main() {
     sampler.start(slint::TimerMode::Repeated, Duration::from_millis(5), move || {
         let alert = VIEW.with(|v| v.borrow().as_ref().and_then(|v| describe(v.ui.window())));
         let overlay = OVERLAY.with(|o| o.borrow().as_ref().and_then(|o| o.window().and_then(describe)));
-        let connect = CONNECT.with(|c| c.borrow().as_ref().and_then(|c| describe(c.ui.window())));
-        let line = match (alert, overlay, connect) {
-            (None, None, None) => None,
-            (a, o, c) => Some(format!(
-                "alert {}  |  connected {}  |  overlay {}",
-                a.unwrap_or_default(),
-                c.unwrap_or_default(),
-                o.unwrap_or_default()
-            )),
+        let line = match (alert, overlay) {
+            (None, None) => None,
+            (a, o) => Some(format!("alert {}  |  overlay {}", a.unwrap_or_default(), o.unwrap_or_default())),
         };
         let Some(line) = line else { return };
         if *last.borrow() != line {

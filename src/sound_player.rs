@@ -1,9 +1,8 @@
-//! Windows: plays the sounds of the reminder, of the "charged" notice and of the "connected" flyout (sounds.rs says what
-//! a setting can name). The system's sound for an event is the one the app always played, whatever Windows' sound
-//! scheme has there. A sound of Windows by name (a file of its Media folder) and the user's WAV files go through
-//! PlaySound, which needs no codec; an MP3 goes through Windows' media player, there wherever Windows has its media
-//! features (an N edition without them plays the system's sound instead). One sound at a time: a new one ends the one
-//! before.
+//! Windows: plays the sounds of the reminder and of the "charged" notice (sounds.rs says what a setting can name). The
+//! system's sound for an event is the one the app always played, whatever Windows' sound scheme has there. A sound of
+//! Windows by name (a file of its Media folder) and the user's WAV files go through PlaySound, which needs no codec; an
+//! MP3 goes through Windows' media player, there wherever Windows has its media features (an N edition without them
+//! plays the system's sound instead). One sound at a time: a new one ends the one before.
 
 use crate::log;
 use crate::sounds::{self, Choice, Event, Kind};
@@ -110,14 +109,12 @@ impl Player {
 /// The system's own sound for an event, as the app played it before the sounds could be chosen: Exclamation for the
 /// reminder, Critical Stop at the critical level (as the C# app's SystemSounds). The "charged" notice has the sound of
 /// a Windows notification, which Windows plays with the notice itself: here it is only for hearing it in the settings.
-/// The "connected" flyout is a window of the app's, not a Windows notice, so the app plays that same sound with it -
-/// not Windows' own sound of a device being plugged in, which Windows plays itself for USB and Bluetooth.
 fn system_sound(event: Event) -> Duration {
     unsafe {
         match event {
             Event::Low => MessageBeep(MB_ICONEXCLAMATION),
             Event::Critical => MessageBeep(MB_ICONHAND),
-            Event::Charged | Event::Connected => match play_sound() {
+            Event::Charged => match play_sound() {
                 Some(play) => play(wide("Notification.Default").as_ptr(), 0, SND_ALIAS | SND_ASYNC | SND_NODEFAULT),
                 None => 0,
             },

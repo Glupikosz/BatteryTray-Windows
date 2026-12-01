@@ -623,9 +623,8 @@ impl MacApp {
             let shown = if sound_list.contains(&choice) { choice } else { Choice::System };
             shown.setting()
         };
-        // Under a row, when only the beginning of its file will sound. The Mac has the three rows it always had: the
-        // "connected" flyout and its sound are Windows' so far
-        let sound_notes: Vec<String> = [sounds::Event::Low, sounds::Event::Critical, sounds::Event::Charged]
+        // Under a row, when only the beginning of its file will sound
+        let sound_notes: Vec<String> = sounds::Event::ALL
             .iter()
             .map(|&event| match s.sound_for(event) {
                 Choice::File(name) if sounds::is_cut(&sounds::path_of(&name)) => t("sounds.long"),

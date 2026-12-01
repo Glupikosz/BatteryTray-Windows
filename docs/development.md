@@ -80,10 +80,9 @@ does nothing for a target other than Windows.
 | `src/providers/portable_devices.rs` | Windows: Android phones and tablets on a cable through Windows Portable Devices (COM): the device object's `WPD_DEVICE_POWER_LEVEL`, which the MTP driver has from MTP's BatteryLevel. Seen only in the phone's "File transfer" or "PTP" USB mode; opened for reading only; iPhones and iPads left out |
 | `src/providers/ups.rs` | Windows: a UPS's battery from the battery class, where hidbatt puts a HID Power Device: SetupAPI and `IOCTL_BATTERY_QUERY_*`, opened for reading only. Only short-term batteries (a UPS), never the computer's own |
 | `src/state.rs`, `src/settings.rs` | `state.json` and `settings.json` in `%LOCALAPPDATA%\BatteryTray` (`~/Library/Application Support/BatteryTray` on macOS) |
-| `src/sounds.rs` | The sounds of the reminder (at the reminder level and at the critical one), of the "charged" notice and of the "connected" flyout (Windows): what a setting can name - the sound the system itself has for the event, none, one of the system's sounds by name (files of Windows' `Media` folder or of macOS' `/System/Library/Sounds`, played from there and not shipped), a file of the user's - the `Sounds` folder next to `settings.json` that a picked WAV or MP3 is copied into (10 MB at most), and how long a file plays (its first 10 seconds). Played by `src/sound_player.rs` on Windows (PlaySound; Windows' media player for an MP3) and by `Sounds` in `macos/BatteryTray/System.swift` (NSSound) |
+| `src/sounds.rs` | The sounds of the reminder (at the reminder level and at the critical one) and of the "charged" notice: what a setting can name - the sound the system itself has for the event, none, one of the system's sounds by name (files of Windows' `Media` folder or of macOS' `/System/Library/Sounds`, played from there and not shipped), a file of the user's - the `Sounds` folder next to `settings.json` that a picked WAV or MP3 is copied into (10 MB at most), and how long a file plays (its first 10 seconds). Played by `src/sound_player.rs` on Windows (PlaySound; Windows' media player for an MP3) and by `Sounds` in `macos/BatteryTray/System.swift` (NSSound) |
 | `src/view.rs` | What the windows show, worked out the same for both apps: a device's card or row, the update card, the tray number and tooltip, the overlay's entries |
-| `src/app.rs` | Windows: startup, single instance, the tray, reminders, the "connected" flyout, the overlay and updates; everything UI runs in Slint's event loop |
-| `src/connect_view.rs`, `ui/connect.slint` | Windows: the flyout that a device has connected (Settings > Notifications, off unless turned on). When it comes is `ConnectWatcher` in `src/rows.rs`: a device that comes on the air after 5 minutes away or more, not during the start (until every provider has reported, `Monitor::all_polled`) and not for 30 seconds after the computer wakes (`WM_POWERBROADCAST`, or a jump of the wall clock), grouped with the ones that come within 2 seconds, waiting up to 6 seconds for its level. In the corner where the reminder comes and 8 px above it while it is open; it slides in, stays 4 seconds (the pointer stops the time) and fades out, never taking focus; its right-click menu is a native one owned by the hidden window. Not while Windows holds notices back (a full-screen game, a presentation, Do not disturb), and not for a device the reminder already names |
+| `src/app.rs` | Windows: startup, single instance, the tray, reminders, the overlay and updates; everything UI runs in Slint's event loop |
 | `src/gui.rs`, `ui/*.slint` | Windows: the windows (Slint, software renderer), and the Win32 parts Slint has no API for |
 | `src/updater/`, `src/update_service.rs`, `src/http/` | self-update from GitHub Releases: which release is the latest, the update server says (`server/`, below) or GitHub's API when it can't; the exe over WinHTTP on Windows, the app bundle from a zip over NSURLSession on macOS |
 | `server/` | the update server, a Cloudflare Worker: the latest release for the update checks, and how many copies are in use ([The update server](#the-update-server)) |
@@ -108,15 +107,12 @@ does nothing for a target other than Windows.
   to PNG files, off screen, in the dark theme unless told otherwise (the overlay is dark in both), to check a layout without
   running the app: the device list (with the update banner, and without it for the README; a device's menu, a smaller
   one, a name being edited, the hidden devices shown, and the empty list with the autostart banner), each settings tab
-  (the general one also with the taskbar strip switched on, and with the update card of a newer version; the
-  notifications one with the "connected" flyout switched on, and a device's menu with its switch), the desktop
-  widgets' screen, the reminder, the "connected" flyout (one device, charging, its level unknown, a long name, several,
-  under the pointer) and the overlay. A drag, a tooltip and an open dropdown need a real pointer and are not drawn; the
-  clicks the flyout and the sounds' list are asked for are checked.
-- `cargo run --example popup_probe` (Windows) - opens the "connected" flyout, the reminder and the overlay as the app does
-  and prints where their windows are every 5 ms, with their extended styles and whether one has taken the focus: for
-  catching a popup that jumps, can be clicked, takes focus or doesn't follow its contents' size. The flyout comes first
-  and slides in, the reminder 0.6 s later (the flyout moves up above it), and a second device joins the flyout at 1.3 s.
+  (the general one also with the taskbar strip switched on, and with the update card of a newer version), the desktop
+  widgets' screen, the reminder and the overlay. A drag, a tooltip and an open dropdown need
+  a real pointer and are not drawn.
+- `cargo run --example popup_probe` (Windows) - opens the reminder and the overlay as the app does and prints where their windows
+  are every 5 ms, with their extended styles: for catching a popup that jumps, can be clicked, takes focus or doesn't
+  follow its contents' size.
 - `macos/readme-pictures.sh [Desktop run id]` (macOS) - draws the README's pictures (`docs/readme/`) in each language:
   the windows, the menu bar and the taskbar, the reminder, the overlay, the desktop widgets, where to click on the
   first start. It builds the app and runs `--snapshot … frames` (its windows come and go on the screen for a minute or

@@ -85,11 +85,11 @@ impl AlertView {
         // Whenever its size changes (it gets its real one, a longer list, another scale): back into its corner. While
         // it is still unseen, it is shown once its size has stayed the same for a moment.
         let weak = ui.as_weak();
-        let (r, timer) = (revealing.clone(), Rc::downgrade(&reveal_timer));
+        let (r, timer) = (revealing.clone(), reveal_timer.clone());
         ui.window().on_winit_window_event(move |_, event| {
             use slint::winit_030::winit::event::WindowEvent;
             if matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }) {
-                if let (Some(ui), Some(timer)) = (weak.upgrade(), timer.upgrade()) {
+                if let Some(ui) = weak.upgrade() {
                     place(&ui);
                     if r.get() {
                         reveal_after(&timer, &ui, &r, 40);
@@ -293,10 +293,9 @@ extern "system" {
 /// event loop gets to it after show(); until then this waits for it.
 fn reveal_after(timer: &Rc<slint::Timer>, ui: &AlertWindow, revealing: &Rc<Cell<bool>>, ms: u64) {
     let weak = ui.as_weak();
-    // Weakly: a timer keeps its callback until it is dropped itself, and a strong one there would keep it for good
-    let (again, revealing) = (Rc::downgrade(timer), revealing.clone());
+    let (again, revealing) = (timer.clone(), revealing.clone());
     timer.start(slint::TimerMode::SingleShot, Duration::from_millis(ms), move || {
-        let (Some(ui), Some(again)) = (weak.upgrade(), again.upgrade()) else { return };
+        let Some(ui) = weak.upgrade() else { return };
         if gui::hwnd(ui.window()).is_none() {
             reveal_after(&again, &ui, &revealing, 20);
             return;
