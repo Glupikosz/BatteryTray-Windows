@@ -327,7 +327,8 @@ pub fn set_alpha(window: &slint::Window, alpha: u8) {
 
 const KEEP_STYLES_ID: usize = 0xB7;
 
-/// Puts the popup's extended style bits (in `bits`) back into every new extended style before it is applied.
+/// Puts the popup's extended style bits (in `bits`) back into every new extended style before it is applied. And has
+/// every click come where it is.
 unsafe extern "system" fn keep_styles(
     hwnd: HWND,
     msg: u32,
@@ -337,11 +338,20 @@ unsafe extern "system" fn keep_styles(
     bits: usize,
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
-    use windows::Win32::UI::WindowsAndMessaging::{STYLESTRUCT, WM_NCDESTROY, WM_STYLECHANGING};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        STYLESTRUCT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
+        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_STYLECHANGING,
+    };
     match msg {
         WM_STYLECHANGING if wparam.0 as i32 == GWL_EXSTYLE.0 => {
             let change = &mut *(lparam.0 as *mut STYLESTRUCT);
             change.styleNew |= bits as u32;
+        }
+        // winit puts a click where the last move it saw ended, and a menu open over the window has every move: a right
+        // click on the flyout's other row closed the menu and opened it again for the row of the click before. So a
+        // move to the click's own place goes first (the same place as before is no event at all).
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {
+            DefSubclassProc(hwnd, WM_MOUSEMOVE, wparam, lparam);
         }
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(hwnd, Some(keep_styles), KEEP_STYLES_ID);
