@@ -349,9 +349,9 @@ pub fn main() {
     main.set_auto_close_seconds(10);
     render(&window, scale, size, &folder.join("main-settings-reminders-autoclose.png"));
 
-    // The sounds, in a window tall enough for the whole page: a file of the user's that is longer than a sound may be,
-    // a sound being played, and silence
-    let tall = (size.0, 990.0);
+    // The sounds, in a window tall enough for the whole page (the "connected" flyout's row too, on by default): a file
+    // of the user's that is longer than a sound may be, a sound being played, and silence
+    let tall = (size.0, 1040.0);
     let with_file = sounds::choices(&["low-battery-voice-line.mp3".into()]);
     let file_labels: Vec<SharedString> =
         with_file.iter().map(|c| c.label()).chain([t("sounds.file")]).map(SharedString::from).collect();
@@ -369,12 +369,11 @@ pub fn main() {
     main.set_sound_notes(ModelRc::new(VecModel::from(vec![t("sounds.long").into(), "".into(), "".into(), "".into()])));
     render(&window, scale, tall, &folder.join("main-settings-sounds.png"));
 
-    // The "connected" flyout switched on: its row with the "New" badge, and its sound's row under the others
+    // The "connected" flyout switched off: its row with the "New" badge, and its sound's row gone from under the others
     let (main, window) = open(&rows);
     sounds_page(&main);
-    main.set_notify_connected(true);
-    main.set_sound_connected(0);
-    render(&window, scale, (size.0, 1040.0), &folder.join("main-settings-connect.png"));
+    main.set_notify_connected(false);
+    render(&window, scale, tall, &folder.join("main-settings-connect-off.png"));
 
     // A file the app couldn't take, said under its row; the "charged" notice off, and its sound's row with it
     let (main, window) = open(&rows);

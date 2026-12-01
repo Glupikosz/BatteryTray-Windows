@@ -189,9 +189,9 @@ pub struct AppSettings {
     pub theme: String,
     /// A Windows notification when a device finishes charging.
     pub notify_charged: bool,
-    /// Windows: a flyout in the corner of the screen when a device connects (connect_view.rs). Off unless turned on,
-    /// and written only then: it is a window of the app's that nobody should get unasked with an update.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    /// Windows: a flyout in the corner of the screen when a device connects (connect_view.rs). On unless turned off
+    /// (in the settings or the flyout's menu), and written only then.
+    #[serde(skip_serializing_if = "is_true")]
     pub notify_connected: bool,
     /// The low battery reminder closes on its own after `auto_close_seconds`, as if snoozed (the default); off, it
     /// waits for an answer.
@@ -249,7 +249,7 @@ impl Default for AppSettings {
             language: AUTO.into(),
             theme: AUTO.into(),
             notify_charged: true,
-            notify_connected: false,
+            notify_connected: true,
             auto_close: true,
             auto_close_seconds: 10,
             auto_update: true,
@@ -870,21 +870,21 @@ mod tests {
     }
 
     #[test]
-    fn the_connect_flyout_is_off_until_turned_on_and_on_for_every_device() {
+    fn the_connect_flyout_is_on_until_turned_off_and_for_every_device() {
         let mut s = AppSettings::default();
-        assert!(!s.notify_connected && s.device("a").notify_connected);
+        assert!(s.notify_connected && s.device("a").notify_connected);
         assert_eq!(s.sound_for(Event::Connected), Choice::System);
         // Nobody who never touched it finds a new key in the file, a device's entry included
         s.device_mut("a").pinned = true;
         let text = serde_json::to_string(&s).unwrap();
         assert!(!text.contains("NotifyConnected") && !text.contains("SoundConnected"), "{text}");
 
-        // On, a device turned off, a sound chosen: each written once and read back as it was
-        s.notify_connected = true;
+        // Off, a device turned off, a sound chosen: each written once and read back as it was
+        s.notify_connected = false;
         s.device_mut("a").notify_connected = false;
         s.set_sound(Event::Connected, &Choice::None);
         let value = serde_json::to_value(&s).unwrap();
-        assert_eq!(value["NotifyConnected"], serde_json::json!(true));
+        assert_eq!(value["NotifyConnected"], serde_json::json!(false));
         assert_eq!(value["SoundConnected"], serde_json::json!("none"));
         assert_eq!(value["Devices"]["a"]["NotifyConnected"], serde_json::json!(false));
         let (again, clean) = AppSettings::from_value(&value);
@@ -1148,7 +1148,7 @@ mod tests {
     #[test]
     fn the_new_keys_never_land_in_extra() {
         // Each read by its own arm: a key left to `extra` as well would be written twice
-        let text = r#"{ "AutostartBannerDismissed": true, "DeviceOrder": ["b", "a"], "NotifyConnected": true,
+        let text = r#"{ "AutostartBannerDismissed": true, "DeviceOrder": ["b", "a"], "NotifyConnected": false,
             "SoundConnected": "none",
             "Devices": { "a": { "Name": null, "Hidden": false, "Alerts": true, "Pinned": true,
                 "NotifyConnected": false } } }"#;
