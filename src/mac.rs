@@ -170,6 +170,28 @@ pub fn macos_version() -> String {
     String::from_utf8_lossy(&buf[..size]).trim_end_matches('\0').to_string()
 }
 
+/// Runs `f` in an autorelease pool of its own, emptied when it returns. The system's frameworks leave some of the
+/// objects they make to the calling thread's pool, and on a thread of ours nothing empties that pool until the thread
+/// ends: on one that runs for good, a provider's, they piled up for as long as the app ran. The HID framework does
+/// so each time an input report callback is registered - the device's elements and their buffers, some 60 KB a
+/// time for a receiver with 130 elements (#67).
+pub fn autoreleased<T>(f: impl FnOnce() -> T) -> T {
+    struct Pool(*mut c_void);
+    impl Drop for Pool {
+        fn drop(&mut self) {
+            unsafe { objc_autoreleasePoolPop(self.0) };
+        }
+    }
+    let _pool = Pool(unsafe { objc_autoreleasePoolPush() });
+    f()
+}
+
+#[link(name = "objc")]
+extern "C" {
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     pub fn CFRelease(object: CFTypeRef);

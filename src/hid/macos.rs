@@ -358,10 +358,10 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        unsafe {
+        mac::autoreleased(|| unsafe {
             IOHIDDeviceClose(self.device, 0);
             mac::CFRelease(self.device);
-        }
+        });
     }
 }
 
@@ -452,9 +452,10 @@ impl RunLoop {
             CFRunLoopAddSource(run_loop, wake as CFTypeRef, kCFRunLoopDefaultMode);
             IOHIDDeviceScheduleWithRunLoop(device as CFTypeRef, run_loop, kCFRunLoopDefaultMode);
             let _ = sender.send(run_loop as usize);
-            // Back after each report or wake-up, to look at the flag
+            // Back after each report or wake-up, to look at the flag. Each turn in a pool of its own: a listener's
+            // device stays open for hours, and the reports are handed over by the HID framework
             while !flag.load(Ordering::Acquire) {
-                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, 1);
+                mac::autoreleased(|| CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, 1));
             }
             IOHIDDeviceUnscheduleFromRunLoop(device as CFTypeRef, run_loop, kCFRunLoopDefaultMode);
             CFRunLoopRemoveSource(run_loop, wake as CFTypeRef, kCFRunLoopDefaultMode);
@@ -514,7 +515,13 @@ pub struct HidDevice {
 }
 
 impl HidDevice {
+    /// Opens a collection. In an autorelease pool of its own, as the device's closing is: the HID framework leaves
+    /// objects to the thread's pool here, and a listener opens on a thread of its own, outside any poll.
     pub fn open(info: &HidInfo) -> Result<Self> {
+        mac::autoreleased(|| Self::open_now(info))
+    }
+
+    fn open_now(info: &HidInfo) -> Result<Self> {
         let handle = Handle::open(info)?;
         let inbox = Arc::new(Inbox {
             reports: Mutex::new(VecDeque::new()),
@@ -947,6 +954,49 @@ mod tests {
                 assert!(took < Duration::from_secs(3), "{info} took {took:?}");
             }
         }
+    }
+
+    /// The real thing, on this Mac: a collection opened and closed again and again, on a thread without an autorelease
+    /// pool as a provider's is, leaves nothing behind (#67: the HID framework's objects piled up in the thread's
+    /// autorelease pool, some 60 KB each time a receiver was opened). `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn opening_again_and_again_keeps_no_memory() {
+        let all = enumerate(|_, _| true);
+        let info = all
+            .iter()
+            .find(|i| !i.access_denied && i.input_length > 0 && HidDevice::open(i).is_ok())
+            .expect("no HID collection this Mac lets a test open")
+            .clone();
+        let cycle = || {
+            let dev = HidDevice::open(&info).unwrap();
+            let _ = dev.read(5);
+        };
+        let blocks = || unsafe {
+            let mut stats = MallocStatistics::default();
+            malloc_zone_statistics(std::ptr::null_mut(), &mut stats);
+            stats.blocks_in_use as i64
+        };
+        // A test runs on a thread of its own, which has no pool either
+        (0..10).for_each(|_| cycle());
+        let before = blocks();
+        (0..100).for_each(|_| cycle());
+        let grown = blocks() - before;
+        println!("{info}: {grown} blocks more after 100 opens");
+        assert!(grown < 100, "{info}: {grown} blocks more after 100 opens");
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct MallocStatistics {
+        blocks_in_use: u32,
+        size_in_use: usize,
+        max_size_in_use: usize,
+        size_allocated: usize,
+    }
+
+    extern "C" {
+        fn malloc_zone_statistics(zone: *mut c_void, stats: *mut MallocStatistics);
     }
 
     /// The real thing, on this Mac: every HID device is listed with its collections, and none of them is opened.
