@@ -160,7 +160,9 @@ pub fn enumerate(matches: impl Fn(u16, u16) -> bool) -> Vec<HidInfo> {
         }
     }
     // The objects kept for devices that are gone (unplugged, or back under a new entry) won't be opened again
-    mac::autoreleased(|| SPARE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| present.contains(id)));
+    mac::autoreleased(|| {
+        SPARE.lock().unwrap_or_else(|e| e.into_inner()).retain(|kept| present.contains(&kept.entry_id))
+    });
     result
 }
 
@@ -285,7 +287,26 @@ fn parse_path(path: &str) -> Option<(u64, usize)> {
 /// while one object opened and closed again and again keeps nothing (#67, measured on GitHub's runners; macOS 26 keeps
 /// nothing either way). An object serves one open at a time: a second open of the entry meanwhile makes one of its
 /// own, which is kept too.
-static SPARE: Mutex<Vec<(u64, Cf)>> = Mutex::new(Vec::new());
+static SPARE: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+
+/// A closed device object, for the registry entry it was made for, with its input callback's context.
+struct Kept {
+    entry_id: u64,
+    // Dropped in this order: the object is released before what its callback was given
+    device: Cf,
+    input: Option<Box<Input>>,
+}
+
+/// What a device object's input report callback is given: the buffer IOKit copies each report into and the inbox of
+/// the HidDevice that has the object now, if any. Registered once for the object and gone after it, because IOKit
+/// can't take a callback off a device object again: IOHIDDeviceRegisterInputReportCallback without a callback looks
+/// the one to remove up by a hash of everything it is given, the callback included, and finds nothing (IOKitUser,
+/// hid.subproj/IOHIDDevice.c). The objects kept for their next open (SPARE) went on calling the callbacks of the
+/// HidDevices closed before, into inboxes that were gone, and the app crashed after a while (2.4.7, #67).
+struct Input {
+    buffer: Box<[u8]>,
+    inbox: Mutex<Option<Arc<Inbox>>>,
+}
 
 /// More than enough for every collection of every device open at once; past it the oldest go.
 const SPARE_LIMIT: usize = 64;
@@ -296,6 +317,8 @@ struct Handle {
     entry_id: u64,
     uses_report_ids: bool,
     collection: Collection,
+    /// None until a HidDevice first listens on the object
+    input: Option<Box<Input>>,
 }
 
 unsafe impl Send for Handle {}
@@ -322,11 +345,11 @@ impl Handle {
             // The entry's object from before when there is one and it opens, else a new one
             let kept = {
                 let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-                let at = spare.iter().position(|(id, _)| *id == entry_id);
-                at.map(|at| spare.remove(at).1)
+                let at = spare.iter().position(|kept| kept.entry_id == entry_id);
+                at.map(|at| spare.remove(at))
             };
-            let device = match kept.filter(|d| IOHIDDeviceOpen(d.0, 0) == IO_RETURN_SUCCESS) {
-                Some(device) => device,
+            let (device, input) = match kept.filter(|kept| IOHIDDeviceOpen(kept.device.0, 0) == IO_RETURN_SUCCESS) {
+                Some(Kept { device, input, .. }) => (device, input),
                 None => {
                     let device =
                         Cf::new(IOHIDDeviceCreate(std::ptr::null(), service.0)).ok_or_else(|| cannot(0xE000_02C0))?;
@@ -334,7 +357,7 @@ impl Handle {
                     if status != IO_RETURN_SUCCESS {
                         return Err(cannot(status as u32));
                     }
-                    device
+                    (device, None)
                 }
             };
             let raw =
@@ -343,11 +366,26 @@ impl Handle {
             let (device, uses_report_ids) = (device.into_raw(), parsed.uses_report_ids);
             let Some(collection) = parsed.collections.get(index).cloned() else {
                 // Closed and kept, as every handle is when it goes
-                drop(Self { device, entry_id, uses_report_ids, collection: Collection::default() });
+                drop(Self { device, entry_id, uses_report_ids, collection: Collection::default(), input });
                 return Err(cannot(0xE000_02C0));
             };
-            Ok(Self { device, entry_id, uses_report_ids, collection })
+            Ok(Self { device, entry_id, uses_report_ids, collection, input })
         }
+    }
+
+    /// Has the object's input reports, of up to `size` bytes, go to `inbox` once the object is on a run loop. The
+    /// callback is registered the first time only, and again with the same context when a collection's reports need
+    /// a bigger buffer: IOKit then only takes the new buffer, as the callback it already has is the same.
+    fn listen(&mut self, size: usize, inbox: &Arc<Inbox>) {
+        let input = self.input.get_or_insert_with(|| Box::new(Input { buffer: Box::new([]), inbox: Mutex::new(None) }));
+        if input.buffer.len() < size {
+            // Not written to meanwhile: the object is on no run loop
+            input.buffer = vec![0u8; size].into_boxed_slice();
+            let buffer = input.buffer.as_mut_ptr();
+            let context = &mut **input as *mut Input as *mut c_void;
+            unsafe { IOHIDDeviceRegisterInputReportCallback(self.device, buffer, size as isize, on_input, context) };
+        }
+        *input.inbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(inbox.clone());
     }
 
     /// Sends a report (its first byte the report ID, 0 when the device has none) synchronously.
@@ -394,12 +432,17 @@ impl Drop for Handle {
         // In a pool, as releasing a device object is too: the oldest kept one goes past the limit
         mac::autoreleased(|| {
             unsafe { IOHIDDeviceClose(self.device, 0) };
+            // Reports go nowhere until the object's next HidDevice
+            let input = self.input.take();
+            if let Some(input) = &input {
+                *input.inbox.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
             // Kept for the entry's next open rather than released (see SPARE)
             let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
             if spare.len() >= SPARE_LIMIT {
                 spare.remove(0);
             }
-            spare.push((self.entry_id, Cf(self.device)));
+            spare.push(Kept { entry_id: self.entry_id, device: Cf(self.device), input });
         });
     }
 }
@@ -458,9 +501,12 @@ extern "C" fn on_input(
     if result != IO_RETURN_SUCCESS || report.is_null() || length <= 0 {
         return;
     }
-    // The context is the Inbox the device holds for as long as the callback is registered
-    let inbox = unsafe { &*(context as *const Inbox) };
-    inbox.take(unsafe { std::slice::from_raw_parts(report, length as usize) });
+    // The context is the device object's Input, which lives as long as the object
+    let input = unsafe { &*(context as *const Input) };
+    let inbox = input.inbox.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(inbox) = inbox {
+        inbox.take(unsafe { std::slice::from_raw_parts(report, length as usize) });
+    }
 }
 
 /// The thread whose run loop the device's callbacks run on. It is stopped through a source of its own: a signal stays
@@ -552,11 +598,10 @@ struct SourceContext {
 /// Read/write handle to one HID collection.
 pub struct HidDevice {
     pub info: HidInfo,
-    // Dropped in this order: the run loop stops before the device closes, and the callback's buffers outlive both
-    run_loop: Option<RunLoop>,
+    // Dropped in this order: the run loop stops, so no callback comes, before the device closes
+    _run_loop: RunLoop,
     handle: Handle,
     inbox: Arc<Inbox>,
-    _buffer: Box<[u8]>,
 }
 
 impl HidDevice {
@@ -567,7 +612,7 @@ impl HidDevice {
     }
 
     fn open_now(info: &HidInfo) -> Result<Self> {
-        let handle = Handle::open(info)?;
+        let mut handle = Handle::open(info)?;
         let inbox = Arc::new(Inbox {
             reports: Mutex::new(VecDeque::new()),
             arrived: Condvar::new(),
@@ -575,22 +620,11 @@ impl HidDevice {
             length: info.input_length,
         });
         let size = property_number(handle.device, "MaxInputReportSize").unwrap_or(0).max(info.input_length as i64 + 1);
-        let mut buffer = vec![0u8; size.max(64) as usize].into_boxed_slice();
-        unsafe {
-            IOHIDDeviceRegisterInputReportCallback(
-                handle.device,
-                buffer.as_mut_ptr(),
-                buffer.len() as isize,
-                Some(on_input),
-                Arc::as_ptr(&inbox) as *mut c_void,
-            );
-        }
-        let run_loop = RunLoop::start(handle.device as usize);
-        if run_loop.is_none() {
-            unregister_input(handle.device, &mut buffer);
+        handle.listen(size.max(64) as usize, &inbox);
+        let Some(run_loop) = RunLoop::start(handle.device as usize) else {
             return Err(Error::other(format!("Cannot open {}: no thread for its input", info.path)));
-        }
-        Ok(Self { info: info.clone(), run_loop, handle, inbox, _buffer: buffer })
+        };
+        Ok(Self { info: info.clone(), _run_loop: run_loop, handle, inbox })
     }
 
     /// Only input reports (enough for devices that stream their state).
@@ -705,28 +739,6 @@ impl HidDevice {
             reports = self.inbox.arrived.wait_timeout(reports, left).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
-}
-
-impl Drop for HidDevice {
-    fn drop(&mut self) {
-        // No more callbacks into the buffers before they go: the run loop stops, then the device closes
-        self.run_loop = None;
-        // And none registered: the device object is kept for its next open (see SPARE), the inbox isn't
-        mac::autoreleased(|| unregister_input(self.handle.device, &mut self._buffer));
-    }
-}
-
-/// Takes the input report callback off a device, its buffer and context with it.
-fn unregister_input(device: CFTypeRef, buffer: &mut [u8]) {
-    unsafe {
-        IOHIDDeviceRegisterInputReportCallback(
-            device,
-            buffer.as_mut_ptr(),
-            buffer.len() as isize,
-            None,
-            std::ptr::null_mut(),
-        )
-    };
 }
 
 /// Whether a written output report was taken: one not taken in time comes back timed out, or aborted by the timeout
@@ -851,7 +863,7 @@ extern "C" {
         device: CFTypeRef,
         report: *mut u8,
         length: isize,
-        callback: Option<ReportCallback>,
+        callback: ReportCallback,
         context: *mut c_void,
     );
     fn IOHIDDeviceScheduleWithRunLoop(device: CFTypeRef, run_loop: CFTypeRef, mode: CFTypeRef);
@@ -1062,6 +1074,31 @@ mod tests {
             // Other tests' threads open ports too, a few at a time
             assert!(!left && grown < 50, "{info}: objects left in the pool {left}, {grown} ports more");
         }
+    }
+
+    /// The real thing, on this Mac, with a collection that sends input reports by itself (a MacBook's lid angle
+    /// sensor sends one about every second): a HidDevice closed gets nothing once its device object serves the next
+    /// open. 2.4.7 went on calling the closed one's callback, into an inbox that was gone, and crashed after a while
+    /// (#67): IOKit can't take a callback off. `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_closed_device_gets_no_reports() {
+        let found =
+            enumerate(|_, _| true).into_iter().filter(|i| !i.access_denied && i.input_length > 0).find_map(|info| {
+                let dev = HidDevice::open(&info).ok()?;
+                dev.read(1500).ok()??;
+                Some((info, dev))
+            });
+        let (info, first) = found.expect("no HID collection on this Mac sends input reports by itself");
+        let inbox = first.inbox.clone();
+        drop(first);
+        inbox.reports.lock().unwrap().clear();
+        let next = HidDevice::open(&info).unwrap();
+        for _ in 0..2 {
+            assert!(next.read(3000).unwrap().is_some(), "{info}: no reports after opening again");
+        }
+        let got = inbox.reports.lock().unwrap().len();
+        assert_eq!(got, 0, "{info}: the closed device got {got} reports");
     }
 
     #[link(name = "objc")]
