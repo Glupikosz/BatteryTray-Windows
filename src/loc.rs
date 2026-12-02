@@ -208,9 +208,9 @@ static STRINGS: &[(&str, &str, &str, &str)] = &[
     ("sounds.stop", "Остановить", "Stop", "停止"),
     ("sounds.long", "Файл длинный: прозвучат первые 10 секунд", "A long file: its first 10 seconds will play",
         "文件较长：只播放前 10 秒"),
-    ("sounds.error", "Не удалось открыть этот файл. Звук остался прежним; подойдёт WAV или MP3 до 10 МБ.",
-        "This file couldn't be opened. The sound is as it was; a WAV or MP3 of up to 10 MB will do.",
-        "无法打开此文件，提示音保持不变。请选择不超过 10 MB 的 WAV 或 MP3 文件。"),
+    ("sounds.error", "Не удалось открыть этот файл. Звук остался прежним; подойдёт WAV или MP3 до 100 МБ.",
+        "This file couldn't be opened. The sound is as it was; a WAV or MP3 of up to 100 MB will do.",
+        "无法打开此文件，提示音保持不变。请选择不超过 100 MB 的 WAV 或 MP3 文件。"),
     // The file dialog: its list of file types, and its button on macOS
     ("sounds.files", "Звуки", "Sounds", "声音文件"),
     ("sounds.choose", "Выбрать", "Choose", "选取"),
@@ -449,8 +449,8 @@ static MAC: &[(&str, &str, &str, &str)] = &[
         "请选择其他快捷键。普通按键需搭配 ⌘、⌃ 或 ⌥。⌘Q、⌘W、⌘H、⌘M、⌘C、⌘V、⌘X、⌘Z、⌘A、⌘Tab、⌘空格、⌃空格和截屏快捷键（⇧⌘3、4、5）为保留快捷键。"),
     // The alert for a sound file the app couldn't take: a short title, and what to do in the text under it
     ("sounds.error.title", "Не удалось открыть этот файл.", "This file couldn't be opened.", "无法打开此文件。"),
-    ("sounds.error.text", "Звук остался прежним. Подойдёт WAV или MP3 до 10 МБ.",
-        "The sound is as it was. A WAV or MP3 of up to 10 MB will do.", "提示音保持不变。请选择不超过 10 MB 的 WAV 或 MP3 文件。"),
+    ("sounds.error.text", "Звук остался прежним. Подойдёт WAV или MP3 до 100 МБ.",
+        "The sound is as it was. A WAV or MP3 of up to 100 MB will do.", "提示音保持不变。请选择不超过 100 MB 的 WAV 或 MP3 文件。"),
     ("key.space", "Пробел", "Space", "空格"),
     ("menu.about", "О программе BatteryTray", "About BatteryTray", "关于 BatteryTray"),
     ("menu.hide", "Скрыть BatteryTray", "Hide BatteryTray", "隐藏 BatteryTray"),
