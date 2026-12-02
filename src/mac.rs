@@ -25,6 +25,13 @@ impl Cf {
         let c = CString::new(text.replace('\0', "")).unwrap_or_default();
         Self(unsafe { CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), UTF8) })
     }
+
+    /// Gives up the ownership: the object stays, and the caller releases it.
+    pub fn into_raw(self) -> CFTypeRef {
+        let object = self.0;
+        std::mem::forget(self);
+        object
+    }
 }
 
 impl Drop for Cf {
@@ -176,20 +183,7 @@ pub fn macos_version() -> String {
 /// so each time an input report callback is registered - the device's elements and their buffers, some 60 KB a
 /// time for a receiver with 130 elements (#67).
 pub fn autoreleased<T>(f: impl FnOnce() -> T) -> T {
-    struct Pool(*mut c_void);
-    impl Drop for Pool {
-        fn drop(&mut self) {
-            unsafe { objc_autoreleasePoolPop(self.0) };
-        }
-    }
-    let _pool = Pool(unsafe { objc_autoreleasePoolPush() });
-    f()
-}
-
-#[link(name = "objc")]
-extern "C" {
-    fn objc_autoreleasePoolPush() -> *mut c_void;
-    fn objc_autoreleasePoolPop(pool: *mut c_void);
+    objc2::rc::autoreleasepool(|_| f())
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]

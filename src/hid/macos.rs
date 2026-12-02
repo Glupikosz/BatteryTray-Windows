@@ -143,7 +143,11 @@ fn transport_of(name: &str) -> Transport {
 pub fn enumerate(matches: impl Fn(u16, u16) -> bool) -> Vec<HidInfo> {
     let mut result = Vec::new();
     let allowed = input_monitoring_allowed();
+    let mut present = Vec::new();
     for service in services() {
+        let mut entry_id = 0u64;
+        unsafe { IORegistryEntryGetRegistryEntryID(service.0, &mut entry_id) };
+        present.push(entry_id);
         let quick = |key: &str| property(service.0, key).and_then(|v| mac::number_of(v.0));
         let (Some(vid), pid) = (quick("VendorID"), quick("ProductID").unwrap_or(0)) else { continue };
         if !matches(vid as u16, pid as u16) {
@@ -155,6 +159,8 @@ pub fn enumerate(matches: impl Fn(u16, u16) -> bool) -> Vec<HidInfo> {
             result.push(device.info(index, denied));
         }
     }
+    // The objects kept for devices that are gone (unplugged, or back under a new entry) won't be opened again
+    mac::autoreleased(|| SPARE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(id, _)| present.contains(id)));
     result
 }
 
@@ -274,9 +280,20 @@ fn parse_path(path: &str) -> Option<(u64, usize)> {
     Some((entry_id, index))
 }
 
+/// IOHIDDevice objects closed again, by the registry entry they were made for, kept for the entry's next open. On
+/// macOS 15 every IOHIDDevice that is opened keeps two Mach ports and a few KB inside IOKit for good, pool or not,
+/// while one object opened and closed again and again keeps nothing (#67, measured on GitHub's runners; macOS 26 keeps
+/// nothing either way). An object serves one open at a time: a second open of the entry meanwhile makes one of its
+/// own, which is kept too.
+static SPARE: Mutex<Vec<(u64, Cf)>> = Mutex::new(Vec::new());
+
+/// More than enough for every collection of every device open at once; past it the oldest go.
+const SPARE_LIMIT: usize = 64;
+
 /// The open IOHIDDevice of a path, with its descriptor.
 struct Handle {
     device: CFTypeRef,
+    entry_id: u64,
     uses_report_ids: bool,
     collection: Collection,
 }
@@ -284,7 +301,12 @@ struct Handle {
 unsafe impl Send for Handle {}
 
 impl Handle {
+    /// In an autorelease pool of its own, whatever thread opens it (see `HidDevice::open`).
     fn open(info: &HidInfo) -> Result<Self> {
+        mac::autoreleased(|| Self::open_now(info))
+    }
+
+    fn open_now(info: &HidInfo) -> Result<Self> {
         let cannot =
             |code: u32| Error::with_message(code, format!("Cannot open {}: {}", info.path, mac::system_message(code)));
         let (entry_id, index) =
@@ -297,23 +319,34 @@ impl Handle {
             if service.0 == 0 {
                 return Err(cannot(0xE000_02C0)); // kIOReturnNoDevice: it went away
             }
-            let device = IOHIDDeviceCreate(std::ptr::null(), service.0);
-            if device.is_null() {
-                return Err(cannot(0xE000_02C0));
-            }
+            // The entry's object from before when there is one and it opens, else a new one
+            let kept = {
+                let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+                let at = spare.iter().position(|(id, _)| *id == entry_id);
+                at.map(|at| spare.remove(at).1)
+            };
+            let device = match kept.filter(|d| IOHIDDeviceOpen(d.0, 0) == IO_RETURN_SUCCESS) {
+                Some(device) => device,
+                None => {
+                    let device =
+                        Cf::new(IOHIDDeviceCreate(std::ptr::null(), service.0)).ok_or_else(|| cannot(0xE000_02C0))?;
+                    let status = IOHIDDeviceOpen(device.0, 0);
+                    if status != IO_RETURN_SUCCESS {
+                        return Err(cannot(status as u32));
+                    }
+                    device
+                }
+            };
             let raw =
-                mac::data_of(IOHIDDeviceGetProperty(device, Cf::string("ReportDescriptor").0)).unwrap_or_default();
+                mac::data_of(IOHIDDeviceGetProperty(device.0, Cf::string("ReportDescriptor").0)).unwrap_or_default();
             let parsed = descriptor::parse(&raw);
+            let (device, uses_report_ids) = (device.into_raw(), parsed.uses_report_ids);
             let Some(collection) = parsed.collections.get(index).cloned() else {
-                mac::CFRelease(device);
+                // Closed and kept, as every handle is when it goes
+                drop(Self { device, entry_id, uses_report_ids, collection: Collection::default() });
                 return Err(cannot(0xE000_02C0));
             };
-            let status = IOHIDDeviceOpen(device, 0);
-            if status != IO_RETURN_SUCCESS {
-                mac::CFRelease(device);
-                return Err(cannot(status as u32));
-            }
-            Ok(Self { device, uses_report_ids: parsed.uses_report_ids, collection })
+            Ok(Self { device, entry_id, uses_report_ids, collection })
         }
     }
 
@@ -358,9 +391,15 @@ impl Handle {
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        mac::autoreleased(|| unsafe {
-            IOHIDDeviceClose(self.device, 0);
-            mac::CFRelease(self.device);
+        // In a pool, as releasing a device object is too: the oldest kept one goes past the limit
+        mac::autoreleased(|| {
+            unsafe { IOHIDDeviceClose(self.device, 0) };
+            // Kept for the entry's next open rather than released (see SPARE)
+            let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+            if spare.len() >= SPARE_LIMIT {
+                spare.remove(0);
+            }
+            spare.push((self.entry_id, Cf(self.device)));
         });
     }
 }
@@ -446,19 +485,25 @@ impl RunLoop {
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = std::sync::mpsc::channel();
         let flag = stop.clone();
+        // Everything in autorelease pools: a device a listener holds open keeps this thread for as long, and what the
+        // HID framework leaves to the thread's pool (on scheduling, and perhaps with each report) would stay until then
         let thread = std::thread::Builder::new().name("hid input".into()).spawn(move || unsafe {
-            let run_loop = CFRunLoopGetCurrent();
-            mac::CFRetain(run_loop);
-            CFRunLoopAddSource(run_loop, wake as CFTypeRef, kCFRunLoopDefaultMode);
-            IOHIDDeviceScheduleWithRunLoop(device as CFTypeRef, run_loop, kCFRunLoopDefaultMode);
+            let run_loop = mac::autoreleased(|| {
+                let run_loop = CFRunLoopGetCurrent();
+                mac::CFRetain(run_loop);
+                CFRunLoopAddSource(run_loop, wake as CFTypeRef, kCFRunLoopDefaultMode);
+                IOHIDDeviceScheduleWithRunLoop(device as CFTypeRef, run_loop, kCFRunLoopDefaultMode);
+                run_loop
+            });
             let _ = sender.send(run_loop as usize);
-            // Back after each report or wake-up, to look at the flag. Each turn in a pool of its own: a listener's
-            // device stays open for hours, and the reports are handed over by the HID framework
+            // Back after each report or wake-up, to look at the flag
             while !flag.load(Ordering::Acquire) {
                 mac::autoreleased(|| CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, 1));
             }
-            IOHIDDeviceUnscheduleFromRunLoop(device as CFTypeRef, run_loop, kCFRunLoopDefaultMode);
-            CFRunLoopRemoveSource(run_loop, wake as CFTypeRef, kCFRunLoopDefaultMode);
+            mac::autoreleased(|| {
+                IOHIDDeviceUnscheduleFromRunLoop(device as CFTypeRef, run_loop, kCFRunLoopDefaultMode);
+                CFRunLoopRemoveSource(run_loop, wake as CFTypeRef, kCFRunLoopDefaultMode);
+            });
         });
         let started = thread.ok().and_then(|thread| receiver.recv().ok().map(|run_loop| (thread, run_loop)));
         match started {
@@ -536,12 +581,13 @@ impl HidDevice {
                 handle.device,
                 buffer.as_mut_ptr(),
                 buffer.len() as isize,
-                on_input,
+                Some(on_input),
                 Arc::as_ptr(&inbox) as *mut c_void,
             );
         }
         let run_loop = RunLoop::start(handle.device as usize);
         if run_loop.is_none() {
+            unregister_input(handle.device, &mut buffer);
             return Err(Error::other(format!("Cannot open {}: no thread for its input", info.path)));
         }
         Ok(Self { info: info.clone(), run_loop, handle, inbox, _buffer: buffer })
@@ -665,7 +711,22 @@ impl Drop for HidDevice {
     fn drop(&mut self) {
         // No more callbacks into the buffers before they go: the run loop stops, then the device closes
         self.run_loop = None;
+        // And none registered: the device object is kept for its next open (see SPARE), the inbox isn't
+        mac::autoreleased(|| unregister_input(self.handle.device, &mut self._buffer));
     }
+}
+
+/// Takes the input report callback off a device, its buffer and context with it.
+fn unregister_input(device: CFTypeRef, buffer: &mut [u8]) {
+    unsafe {
+        IOHIDDeviceRegisterInputReportCallback(
+            device,
+            buffer.as_mut_ptr(),
+            buffer.len() as isize,
+            None,
+            std::ptr::null_mut(),
+        )
+    };
 }
 
 /// Whether a written output report was taken: one not taken in time comes back timed out, or aborted by the timeout
@@ -790,7 +851,7 @@ extern "C" {
         device: CFTypeRef,
         report: *mut u8,
         length: isize,
-        callback: ReportCallback,
+        callback: Option<ReportCallback>,
         context: *mut c_void,
     );
     fn IOHIDDeviceScheduleWithRunLoop(device: CFTypeRef, run_loop: CFTypeRef, mode: CFTypeRef);
@@ -956,9 +1017,11 @@ mod tests {
         }
     }
 
-    /// The real thing, on this Mac: a collection opened and closed again and again, on a thread without an autorelease
-    /// pool as a provider's is, leaves nothing behind (#67: the HID framework's objects piled up in the thread's
-    /// autorelease pool, some 60 KB each time a receiver was opened). `cargo test -- --ignored`.
+    /// The real thing, on this Mac: a collection opened and closed again and again leaves nothing in the calling
+    /// thread's autorelease pool - a provider's thread has none that is ever emptied (#67: the HID framework's objects
+    /// piled up there, some 60 KB each time a receiver was opened) - and keeps no Mach ports (on macOS 15 each new
+    /// device object kept two). The pool is the thread's own, so the tests running beside this one don't count.
+    /// `cargo test -- --ignored`.
     #[test]
     #[ignore]
     fn opening_again_and_again_keeps_no_memory() {
@@ -972,31 +1035,51 @@ mod tests {
             let dev = HidDevice::open(&info).unwrap();
             let _ = dev.read(5);
         };
-        let blocks = || unsafe {
-            let mut stats = MallocStatistics::default();
-            malloc_zone_statistics(std::ptr::null_mut(), &mut stats);
-            stats.blocks_in_use as i64
+        // Where the thread's pool has got to: a pool pushed and popped at once starts where the last object left is
+        let top = || unsafe {
+            let token = objc_autoreleasePoolPush();
+            objc_autoreleasePoolPop(token);
+            token as usize
         };
-        // A test runs on a thread of its own, which has no pool either
-        (0..10).for_each(|_| cycle());
-        let before = blocks();
-        (0..100).for_each(|_| cycle());
-        let grown = blocks() - before;
-        println!("{info}: {grown} blocks more after 100 opens");
-        assert!(grown < 100, "{info}: {grown} blocks more after 100 opens");
+        let ports = || unsafe {
+            let (mut names, mut names_count, mut types, mut types_count) = (0usize, 0u32, 0usize, 0u32);
+            mach_port_names(mach_task_self_, &mut names, &mut names_count, &mut types, &mut types_count);
+            vm_deallocate(mach_task_self_, names, names_count as usize * 4);
+            vm_deallocate(mach_task_self_, types, types_count as usize * 4);
+            names_count as i64
+        };
+        unsafe {
+            // A pool under it all, so the thread's pool pages stay where they are while it is measured
+            let outer = objc_autoreleasePoolPush();
+            (0..10).for_each(|_| cycle());
+            let before = (top(), ports());
+            (0..100).for_each(|_| cycle());
+            let after = (top(), ports());
+            objc_autoreleasePoolPop(outer);
+            let left = after.0 != before.0;
+            let grown = after.1 - before.1;
+            println!("{info}: objects left in the pool {left}, {grown} Mach ports more after 100 opens");
+            // Other tests' threads open ports too, a few at a time
+            assert!(!left && grown < 50, "{info}: objects left in the pool {left}, {grown} ports more");
+        }
     }
 
-    #[repr(C)]
-    #[derive(Default)]
-    struct MallocStatistics {
-        blocks_in_use: u32,
-        size_in_use: usize,
-        max_size_in_use: usize,
-        size_allocated: usize,
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(token: *mut c_void);
     }
 
     extern "C" {
-        fn malloc_zone_statistics(zone: *mut c_void, stats: *mut MallocStatistics);
+        static mach_task_self_: u32;
+        fn mach_port_names(
+            task: u32,
+            names: *mut usize,
+            count: *mut u32,
+            types: *mut usize,
+            types_count: *mut u32,
+        ) -> i32;
+        fn vm_deallocate(task: u32, address: usize, size: usize) -> i32;
     }
 
     /// The real thing, on this Mac: every HID device is listed with its collections, and none of them is opened.
