@@ -5,6 +5,7 @@
 //! know are kept as they are, so going back and forth between versions loses nothing.
 
 use crate::log;
+use crate::reading::DeviceKind;
 use crate::sounds::{Choice, Event};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -133,6 +134,15 @@ pub struct DeviceSettings {
     /// nobody pinned looks in the file as it always did.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// The kind given to the device by hand ("Icon" in its menu on Windows): its symbol everywhere, and its place in
+    /// a list that goes by kind. None = the kind the device says it is. Written by name, and only when set.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "write_kind")]
+    pub kind: Option<DeviceKind>,
+    /// A picture of the user's that stands for the device in place of a kind's symbol: the name of a file in the
+    /// Icons folder next to settings.json. Shown while no kind is given by hand; with one it is only kept, to go back
+    /// to. Written only when set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -146,9 +156,23 @@ impl Default for DeviceSettings {
             low_percent: None,
             critical_percent: None,
             pinned: false,
+            kind: None,
+            icon: None,
             extra: Map::new(),
         }
     }
+}
+
+fn write_kind<S: serde::Serializer>(kind: &Option<DeviceKind>, serializer: S) -> Result<S::Ok, S::Error> {
+    match kind.and_then(DeviceKind::picked_name) {
+        Some(name) => serializer.serialize_str(name),
+        None => serializer.serialize_none(),
+    }
+}
+
+/// A file's name and nothing more: what a device's "Icon" may be. A path would reach outside the Icons folder.
+pub fn is_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != ".."
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -619,6 +643,67 @@ impl AppSettings {
         d.low_percent = None;
         d.critical_percent = None;
     }
+
+    /// The kind given to a device by hand. Asked of every row at every refresh, so it adds no entry for a device.
+    pub fn kind_for(&self, id: &str) -> Option<DeviceKind> {
+        self.devices.get(id).and_then(|d| d.kind)
+    }
+
+    /// The picture that stands for a device: its own, while no kind is given to it by hand.
+    pub fn picture_for(&self, id: &str) -> Option<&str> {
+        self.devices.get(id).filter(|d| d.kind.is_none()).and_then(|d| d.icon.as_deref())
+    }
+
+    /// A kind picked for a device, which says itself to be `own`. Picking its own kind is going back to it: nothing
+    /// is kept then, unless the device has a picture, which shows as long as no kind is kept - the picture stays
+    /// with the device, one click away. False when the device shows that kind already.
+    pub fn pick_kind(&mut self, id: &str, kind: DeviceKind, own: DeviceKind) -> bool {
+        let (was, has_picture) = self.devices.get(id).map_or((None, false), |d| (d.kind, d.icon.is_some()));
+        let kept = (has_picture || kind != own).then_some(kind);
+        if kept == was || DeviceKind::picked_name(kind).is_none() {
+            return false;
+        }
+        self.device_mut(id).kind = kept;
+        true
+    }
+
+    /// The device's own picture again, after a kind was picked over it. False when it has none or shows it already.
+    pub fn pick_picture(&mut self, id: &str) -> bool {
+        match self.devices.get_mut(id) {
+            Some(d) if d.icon.is_some() && d.kind.is_some() => {
+                d.kind = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A picture for a device: a file of the Icons folder, shown from now on. Returns the file the device had
+    /// before, when it was another one: its copy can go once no device has it.
+    pub fn set_picture(&mut self, id: &str, name: &str) -> Option<String> {
+        let d = self.device_mut(id);
+        d.kind = None;
+        d.icon.replace(name.to_string()).filter(|old| old != name)
+    }
+
+    /// Back to the kind the device says it is, its picture given up. Returns whether that changed anything, and the
+    /// picture's file: its copy can go once no device has it.
+    pub fn reset_icon(&mut self, id: &str) -> (bool, Option<String>) {
+        match self.devices.get_mut(id) {
+            Some(d) if d.kind.is_some() || d.icon.is_some() => {
+                d.kind = None;
+                (true, d.icon.take())
+            }
+            _ => (false, None),
+        }
+    }
+
+    /// Some device has this file of the Icons folder as its picture, shown or kept. Whatever the letters' case: to
+    /// Windows "Hexa.ico" and "hexa.ico" are one file.
+    pub fn picture_in_use(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.devices.values().any(|d| d.icon.as_ref().is_some_and(|icon| icon.to_lowercase() == name))
+    }
 }
 
 /// A desktop widget as the file has it: its kind and size by name, its place when it has one.
@@ -648,6 +733,10 @@ fn device_from(fields: &Map<String, Value>) -> (DeviceSettings, bool) {
             "LowPercent" => v.is_null() || set(&mut d.low_percent, int(v).map(Some)),
             "CriticalPercent" => v.is_null() || set(&mut d.critical_percent, int(v).map(Some)),
             "Pinned" => set(&mut d.pinned, v.as_bool()),
+            "Kind" => v.is_null() || set(&mut d.kind, v.as_str().and_then(DeviceKind::from_picked_name).map(Some)),
+            "Icon" => {
+                v.is_null() || set(&mut d.icon, v.as_str().filter(|name| is_file_name(name)).map(|n| Some(n.into())))
+            }
             _ => {
                 d.extra.insert(key.clone(), v.clone());
                 true
@@ -954,6 +1043,92 @@ mod tests {
         assert_eq!(value["AutostartBannerDismissed"], serde_json::json!(true));
         assert_eq!(value["AdminBannerDismissed"], serde_json::json!(true));
         assert_eq!(AppSettings::from_value(&value), (s, true));
+    }
+
+    #[test]
+    fn a_devices_kind_and_picture_are_written_by_name_and_only_when_set() {
+        let mut s = AppSettings::default();
+        s.device_mut("plain");
+        let text = serde_json::to_string_pretty(&s).unwrap();
+        assert!(!text.contains("Kind") && !text.contains("Icon"), "{text}");
+
+        s.pick_kind("keys", DeviceKind::Keyboard, DeviceKind::Mouse);
+        s.set_picture("mouse", "hexa.ico");
+        let value = serde_json::to_value(&s).unwrap();
+        let keys = serde_json::json!({ "Name": null, "Hidden": false, "Alerts": true, "Kind": "keyboard" });
+        let mouse = serde_json::json!({ "Name": null, "Hidden": false, "Alerts": true, "Icon": "hexa.ico" });
+        assert_eq!((&value["Devices"]["keys"], &value["Devices"]["mouse"]), (&keys, &mouse));
+        let (again, clean) = AppSettings::from_value(&value);
+        assert!(clean && again == s);
+        assert!(again.devices.values().all(|d| d.extra.is_empty()), "each read by its own arm, never kept twice");
+    }
+
+    #[test]
+    fn a_wrong_kind_or_picture_costs_only_itself() {
+        let text = r#"{ "Devices": {
+            "a": { "Kind": "toaster", "Icon": "..\\..\\hexa.ico", "Hidden": true },
+            "b": { "Kind": null, "Icon": null },
+            "c": { "Kind": 2, "Icon": "C:\\Users\\me\\hexa.png" },
+            "d": { "Kind": "gamepad", "Icon": "pad.svg" },
+            "e": { "Kind": "phone" } } }"#;
+        let (s, clean) = AppSettings::from_value(&parse_lenient(text).unwrap());
+        assert!(!clean);
+        let of = |id: &str| (s.device(id).kind, s.device(id).icon);
+        assert_eq!(of("a"), (None, None), "no kind of that name, and a path is no file's name");
+        assert!(s.device("a").hidden, "the rest of the device is read");
+        assert_eq!(of("b"), (None, None));
+        assert_eq!(of("c"), (None, None));
+        assert_eq!(of("d"), (Some(DeviceKind::Gamepad), Some("pad.svg".into())));
+        assert_eq!(of("e"), (None, None), "a phone is no kind to give by hand");
+        let (_, clean) = AppSettings::from_value(&serde_json::json!({ "Devices": { "b": { "Kind": null } } }));
+        assert!(clean);
+    }
+
+    #[test]
+    fn a_kind_a_picture_and_the_way_back() {
+        use DeviceKind::{Keyboard, Mouse};
+        let shown = |s: &AppSettings, id: &str| (s.kind_for(id), s.picture_for(id).map(str::to_string));
+        let mut s = AppSettings::default();
+        // A device's own kind picked: nothing to keep, not even an entry for it
+        assert!(!s.pick_kind("a", Mouse, Mouse));
+        assert!(!s.pick_kind("a", DeviceKind::Phone, Mouse), "no kind to pick");
+        assert!(s.devices.is_empty());
+        assert!(s.pick_kind("a", Keyboard, Mouse));
+        assert!(!s.pick_kind("a", Keyboard, Mouse), "it has it already");
+        assert_eq!(shown(&s, "a"), (Some(Keyboard), None));
+        // Its own kind again: as it was
+        assert!(s.pick_kind("a", Mouse, Mouse));
+        assert_eq!(s.device("a"), DeviceSettings::default());
+
+        // A picture stands for it in place of a kind
+        assert_eq!(s.set_picture("a", "hexa.ico"), None);
+        assert_eq!(shown(&s, "a"), (None, Some("hexa.ico".into())));
+        // A kind picked over the picture: the picture is kept, one click away. Its own kind too, which is kept
+        // then: with no kind kept the picture would show
+        assert!(s.pick_kind("a", Keyboard, Mouse));
+        assert_eq!((shown(&s, "a"), s.device("a").icon), ((Some(Keyboard), None), Some("hexa.ico".into())));
+        assert!(s.pick_kind("a", Mouse, Mouse));
+        assert_eq!((shown(&s, "a"), s.device("a").icon), ((Some(Mouse), None), Some("hexa.ico".into())));
+        assert!(s.pick_picture("a"));
+        assert!(!s.pick_picture("a") && !s.pick_picture("nobody"));
+        assert_eq!(shown(&s, "a"), (None, Some("hexa.ico".into())));
+
+        // Another file: the one before can go once no device has it
+        s.pick_kind("a", Keyboard, Mouse);
+        assert_eq!(s.set_picture("a", "wave.png"), Some("hexa.ico".into()));
+        assert_eq!(shown(&s, "a"), (None, Some("wave.png".into())), "the new picture shows, the kind is given up");
+        assert_eq!(s.set_picture("a", "wave.png"), None, "the same file again");
+        assert!(!s.picture_in_use("hexa.ico") && s.picture_in_use("wave.png") && s.picture_in_use("Wave.PNG"));
+
+        // Back to automatic: the kind and the picture go, the file only when no other device has it
+        s.set_picture("b", "wave.png");
+        s.pick_kind("b", Keyboard, Mouse);
+        assert_eq!(s.reset_icon("a"), (true, Some("wave.png".into())));
+        assert!(s.picture_in_use("wave.png"), "kept by the other device, though a kind is picked over it there");
+        assert_eq!(s.reset_icon("b"), (true, Some("wave.png".into())));
+        assert!(!s.picture_in_use("wave.png"));
+        assert_eq!((s.reset_icon("b"), s.reset_icon("nobody")), ((false, None), (false, None)));
+        assert!(!s.devices.contains_key("nobody"));
     }
 
     #[test]

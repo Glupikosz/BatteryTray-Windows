@@ -345,13 +345,19 @@ impl Overlay {
         if self.window.is_none() || !self.session.is_visible() {
             return;
         }
+        // The users' pictures as large as the panel shows them, on the monitor it is on or is about to open on
+        let shown = self.window.as_ref().filter(|w| w.window().is_visible()).and_then(|w| gui::window_rect(w.window()));
+        let scale = shown.map(|(_, scale)| scale).unwrap_or_else(|| gui::active_monitor().1);
         let entries: Vec<OverlayEntry> = crate::view::overlay_entries(rows, s)
             .into_iter()
             .map(|e| {
                 // Dark whatever Windows' mode, as the whole overlay: it floats over games
                 let (r, g, b) = e.tone.rgb(false);
+                let picture = crate::icons::image_of(e.picture.as_deref(), 17.0, scale);
                 OverlayEntry {
                     glyph: crate::main_view::glyph(e.kind).into(),
+                    has_picture: picture.is_some(),
+                    picture: picture.unwrap_or_default(),
                     name: e.name.into(),
                     show_name: e.show_name,
                     level: e.level.into(),

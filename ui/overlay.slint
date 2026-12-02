@@ -1,10 +1,13 @@
 // The battery overlay: a small click-through panel over the active app, one entry per
 // device on the air. gui.rs makes it non-activating, click-through and slightly translucent.
 
-import { Palette, T, Glyph } from "theme.slint";
+import { Palette, T, Glyph, Picture } from "theme.slint";
 
 export struct OverlayEntry {
     glyph: string,
+    // A picture of the user's in place of the glyph, 17px
+    has-picture: bool,
+    picture: image,
     name: string,
     show-name: bool,
     level: string,
@@ -54,10 +57,20 @@ export component OverlayWindow inherits Window {
                 padding-top: 5px;
                 padding-bottom: 5px;
                 spacing: 7px;
-                Glyph {
+                if !entry.has-picture: Glyph {
                     text: entry.glyph;
                     font-size: 19px;
                     color: entry.color;
+                }
+                // In its own colours: its level's colour is in the number beside it
+                if entry.has-picture: VerticalLayout {
+                    alignment: center;
+                    padding-left: 1px;
+                    padding-right: 1px;
+                    Picture {
+                        size: 17px;
+                        source: entry.picture;
+                    }
                 }
                 if entry.show-name: Text {
                     text: entry.name;

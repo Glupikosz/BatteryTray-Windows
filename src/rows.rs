@@ -6,6 +6,16 @@ use crate::settings::AppSettings;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+/// What stands for a device wherever its level is shown, when the user chose it (settings: a device's "Kind" and
+/// "Icon"; on Windows "Icon" in the device's menu). Nothing chosen: the symbol of the kind the device says it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Icon {
+    /// The kind given by hand
+    pub kind: Option<DeviceKind>,
+    /// A picture of the user's in place of a kind's symbol: a file of the Icons folder
+    pub picture: Option<String>,
+}
+
 /// A device as the UI shows it: what the provider reports now, plus the last level we ever saw.
 #[derive(Clone, Debug)]
 pub struct DeviceRow {
@@ -13,6 +23,7 @@ pub struct DeviceRow {
     pub current: Option<DeviceReading>,
     pub last: Option<DeviceReading>,
     pub name: String,
+    pub icon: Icon,
 }
 
 impl DeviceRow {
@@ -20,8 +31,28 @@ impl DeviceRow {
         self.current.as_ref().or(self.last.as_ref()).expect("a row has a current or a last reading")
     }
 
+    /// The kind the device is shown as: the one given by hand, else its own.
     pub fn kind(&self) -> DeviceKind {
+        self.icon.kind.unwrap_or(self.any().kind)
+    }
+
+    /// The kind the device says it is.
+    pub fn own_kind(&self) -> DeviceKind {
         self.any().kind
+    }
+
+    /// The user's picture that stands for the device in place of its kind's symbol.
+    pub fn picture(&self) -> Option<&str> {
+        self.icon.picture.as_deref()
+    }
+
+    /// Two devices that look the same where only a symbol or a picture stands for each: the same picture, or the
+    /// same kind's symbol.
+    pub fn looks_like(&self, other: &DeviceRow) -> bool {
+        match (self.picture(), other.picture()) {
+            (None, None) => self.kind() == other.kind(),
+            (mine, theirs) => mine == theirs,
+        }
     }
 
     pub fn online(&self) -> bool {
@@ -39,20 +70,32 @@ pub fn rows(
     for r in current {
         match rows.iter_mut().find(|row| row.id == r.id) {
             Some(row) => row.current = Some(r),
-            None => rows.push(DeviceRow { id: r.id.clone(), current: Some(r), last: None, name: String::new() }),
+            None => rows.push(DeviceRow {
+                id: r.id.clone(),
+                current: Some(r),
+                last: None,
+                name: String::new(),
+                icon: Icon::default(),
+            }),
         }
     }
     for (id, last) in remembered {
         match rows.iter_mut().find(|row| &row.id == id) {
             Some(row) => row.last = last.clone(),
-            None if last.is_some() => {
-                rows.push(DeviceRow { id: id.clone(), current: None, last: last.clone(), name: String::new() })
-            }
+            None if last.is_some() => rows.push(DeviceRow {
+                id: id.clone(),
+                current: None,
+                last: last.clone(),
+                name: String::new(),
+                icon: Icon::default(),
+            }),
             None => {}
         }
     }
     for row in &mut rows {
         row.name = settings.display_name(&row.id, &row.any().name);
+        row.icon =
+            Icon { kind: settings.kind_for(&row.id), picture: settings.picture_for(&row.id).map(str::to_string) };
     }
     rows.sort_by_key(|r| (r.kind() as u8, r.name.to_lowercase()));
     rows
@@ -197,6 +240,8 @@ pub struct AlertItem {
     pub id: String,
     pub name: String,
     pub kind: DeviceKind,
+    /// The user's picture in place of the kind's symbol
+    pub picture: Option<String>,
     pub level: i32,
     pub critical: bool,
 }
@@ -242,7 +287,14 @@ impl AlertManager {
             if st.muted || st.snoozed_until.is_some_and(|until| now < until) {
                 continue;
             }
-            due.push(AlertItem { id: row.id.clone(), name: row.name.clone(), kind: row.kind(), level, critical });
+            due.push(AlertItem {
+                id: row.id.clone(),
+                name: row.name.clone(),
+                kind: row.kind(),
+                picture: row.icon.picture.clone(),
+                level,
+                critical,
+            });
         }
         due
     }
@@ -272,7 +324,7 @@ mod tests {
             full_on_charger: full,
             ..DeviceReading::new("m", "Mouse", DeviceKind::Mouse, "2.4 GHz")
         };
-        DeviceRow { id: "m".into(), current: Some(r), last: None, name: "Mouse".into() }
+        DeviceRow { id: "m".into(), current: Some(r), last: None, name: "Mouse".into(), icon: Icon::default() }
     }
 
     fn device(id: &str, kind: DeviceKind, name: &str, online: bool) -> DeviceReading {
@@ -323,6 +375,51 @@ mod tests {
         settings.set_name("old", "Sofa keyboard");
         assert_eq!(list(&devices(), &settings), ["headset", "mouse", "keys", "old", "pad"]);
         assert!(settings.device_order.is_empty(), "nothing is kept for it");
+    }
+
+    #[test]
+    fn a_kind_given_by_hand_is_the_one_the_list_goes_by() {
+        // A keyboard that says it is a mouse: among the mice until it is told apart
+        let mut devices = devices();
+        devices.push(device("mx", DeviceKind::Mouse, "Sofa keys", true));
+        let mut settings = AppSettings::default();
+        assert_eq!(list(&devices, &settings), ["headset", "mouse", "mx", "old", "keys", "pad"]);
+        assert!(settings.pick_kind("mx", DeviceKind::Keyboard, DeviceKind::Mouse));
+        assert_eq!(list(&devices, &settings), ["headset", "mouse", "old", "keys", "mx", "pad"]);
+        let row = rows(devices.clone(), &[], &settings).into_iter().find(|r| r.id == "mx").unwrap();
+        assert_eq!((row.kind(), row.own_kind(), row.picture()), (DeviceKind::Keyboard, DeviceKind::Mouse, None));
+
+        // A picture leaves the device where its own kind puts it
+        settings.set_picture("mx", "hexa.ico");
+        assert_eq!(list(&devices, &settings), ["headset", "mouse", "mx", "old", "keys", "pad"]);
+        let row = rows(devices.clone(), &[], &settings).into_iter().find(|r| r.id == "mx").unwrap();
+        assert_eq!((row.kind(), row.picture()), (DeviceKind::Mouse, Some("hexa.ico")));
+
+        // Once the user has ordered the list, neither moves a device
+        let mut ordered = AppSettings::default();
+        pin(&mut ordered, &devices, "pad", true);
+        let before = list(&devices, &ordered);
+        ordered.pick_kind("mx", DeviceKind::Keyboard, DeviceKind::Mouse);
+        assert_eq!(list(&devices, &ordered), before);
+    }
+
+    #[test]
+    fn two_devices_look_the_same_by_their_picture_or_their_kind() {
+        let devices = ["a", "b", "c"].map(|id| device(id, DeviceKind::Mouse, id, true));
+        let mut settings = AppSettings::default();
+        let same = |settings: &AppSettings, one: usize, other: usize| {
+            let rows = rows(devices.to_vec(), &[], settings);
+            rows[one].looks_like(&rows[other])
+        };
+        assert!(same(&settings, 0, 1));
+        settings.set_picture("a", "hexa.ico");
+        assert!(!same(&settings, 0, 1) && same(&settings, 1, 2));
+        settings.set_picture("b", "wave.png");
+        assert!(!same(&settings, 0, 1), "two pictures");
+        settings.set_picture("b", "hexa.ico");
+        assert!(same(&settings, 0, 1), "one picture for two devices");
+        settings.pick_kind("c", DeviceKind::Keyboard, DeviceKind::Mouse);
+        assert!(!same(&settings, 1, 2));
     }
 
     #[test]

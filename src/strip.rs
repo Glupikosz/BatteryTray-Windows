@@ -73,6 +73,9 @@ const RADIUS: f32 = 4.0;
 const PAD: f32 = 9.0;
 const GLYPH: f32 = 18.0;
 const TEXT: f32 = 13.0;
+/// A picture of the user's in a glyph's place: as wide and as high as a tray icon, which is about what is seen of an
+/// 18 px glyph
+const PICTURE: f32 = 16.0;
 /// Between a device's glyph and its level, and between the level and the lightning
 const GLYPH_GAP: f32 = 5.0;
 const BOLT_GAP: f32 = 3.0;
@@ -114,6 +117,8 @@ type Rgba = (u8, u8, u8, u8);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Slot {
     pub glyph: &'static str,
+    /// A picture of the user's in the glyph's place, in its own colors
+    pub picture: Option<crate::icons::Picture>,
     pub level: String,
     pub tone: Tone,
     pub power: bool,
@@ -249,6 +254,8 @@ enum Mark {
     },
     /// The hairline between two devices
     Rule,
+    /// A picture of the user's that stands for a device, laid in as it is once everything else is drawn
+    Picture(crate::icons::Picture),
 }
 
 /// A text as its font draws it: how wide and how tall what is seen of it is, and how far into its line's box that
@@ -359,6 +366,7 @@ fn layout(slots: &[Slot], scale: f32, paint: &Paint, measure: &mut dyn FnMut(Fac
             Mark::Text(face, text) => measure(*face, text),
             Mark::Bolt { alone } => shape(if *alone { BOLT_ALONE } else { BOLT }),
             Mark::Rule => shape(RULE),
+            Mark::Picture(_) => shape((PICTURE, PICTURE)),
         };
         let Span { w, tall, left, above } = span;
         pieces.push(Piece { x: *x, w, tall, left, above, mark, color });
@@ -377,7 +385,10 @@ fn layout(slots: &[Slot], scale: f32, paint: &Paint, measure: &mut dyn FnMut(Fac
             add(&mut x, Mark::Rule, paint.rule());
             x += px(RULE_GAP);
         }
-        add(&mut x, glyph(slot.glyph), opaque(paint.text));
+        match &slot.picture {
+            Some(picture) => add(&mut x, Mark::Picture(picture.clone()), opaque(paint.text)),
+            None => add(&mut x, glyph(slot.glyph), opaque(paint.text)),
+        }
         if !slot.level.is_empty() {
             x += px(GLYPH_GAP);
             add(&mut x, level(&slot.level), opaque(paint.level(slot.tone)));
@@ -424,7 +435,7 @@ fn bolt(w: i32, h: i32) -> Vec<u8> {
 fn shapes(bits: &mut [u8], w: i32, h: i32, pieces: &[Piece]) {
     for p in pieces {
         let cover = match p.mark {
-            Mark::Text(..) => continue,
+            Mark::Text(..) | Mark::Picture(_) => continue,
             Mark::Bolt { .. } => bolt(p.w, p.tall),
             Mark::Rule => vec![255; (p.w * p.tall).max(0) as usize],
         };
@@ -515,6 +526,31 @@ fn compose(
             bits[at + 1] = mix(g, under[1]);
             bits[at + 2] = mix(r, under[2]);
             bits[at + 3] = (255.0 * over + under[3] * (1.0 - over)).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// Lays the users' pictures over the strip's finished pixels (BGRA, the colors multiplied by the alpha), each in its
+/// own colors whatever the taskbar's mode and whatever is under the pointer.
+fn pictures(bits: &mut [u8], w: i32, h: i32, pieces: &[Piece]) {
+    for p in pieces {
+        let Mark::Picture(picture) = &p.mark else { continue };
+        let side = p.w.min(p.tall).max(1);
+        let own = picture.pixels(side as u32);
+        let top = p.top(h);
+        for row in 0..side {
+            for col in 0..side {
+                let (x, y) = (p.x + col, top + row);
+                if x < 0 || y < 0 || x >= w || y >= h {
+                    continue;
+                }
+                let (from, at) = (((row * side + col) * 4) as usize, ((y * w + x) * 4) as usize);
+                let rest = 255 - own[from + 3] as u32;
+                // Red and blue change places: the picture has red first, the strip blue
+                for (to, of) in [(0, 2), (1, 1), (2, 0), (3, 3)] {
+                    bits[at + to] = (own[from + of] as u32 + bits[at + to] as u32 * rest / 255).min(255) as u8;
+                }
+            }
         }
     }
 }
@@ -700,6 +736,7 @@ unsafe fn draw(frame: &Frame, fonts: &Fonts) -> Option<Picture> {
     let (w, h, scale) = (frame.w, frame.h, frame.scale);
     shapes(picture.pixels(), w, h, &frame.pieces);
     compose(picture.pixels(), w, h, &frame.pieces, plate, on_plate, scale);
+    pictures(picture.pixels(), w, h, &frame.pieces);
     Some(picture)
 }
 
@@ -1438,7 +1475,7 @@ mod tests {
     }
 
     fn slot(glyph: &'static str, level: &str, tone: Tone, power: bool) -> Slot {
-        Slot { glyph, level: level.into(), tone, power }
+        Slot { glyph, picture: None, level: level.into(), tone, power }
     }
 
     #[test]
@@ -1519,6 +1556,7 @@ mod tests {
             Mark::Bolt { alone: false } => "bolt".into(),
             Mark::Bolt { alone: true } => "bolt alone".into(),
             Mark::Rule => "rule".into(),
+            Mark::Picture(picture) => picture.name().into(),
         };
         let (pieces, width) = layout(&slots, 1.0, &paint, &mut measure);
         let at: Vec<(i32, String)> = pieces.iter().map(|p| (p.x, name(p))).collect();
@@ -1571,6 +1609,45 @@ mod tests {
         let (none, width) = layout(&[], 1.0, &paint, &mut measure);
         assert_eq!(none.iter().map(name).collect::<Vec<_>>(), [NO_DEVICES, "--"]);
         assert_eq!((none[1].color.3, width), (153, 9 + 14 + 5 + 14 + 9));
+    }
+
+    #[test]
+    fn a_picture_of_the_users_stands_in_its_glyphs_place_in_its_own_colors() {
+        let file = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#12B5A6"/></svg>"##;
+        let picture = crate::icons::Picture::read("dot.svg", file).unwrap();
+        let mut measure = |face: Face, text: &str| match face {
+            Face::Glyph => Span { w: 14, tall: 14, left: 2, above: 2 },
+            Face::Text => Span { w: text.chars().count() as i32 * 7, tall: 9, left: 0, above: 5 },
+        };
+        let slots = [Slot { picture: Some(picture.clone()), ..slot("k", "64", Tone::Good, false) }];
+        // A square of 16 where the glyph's ink would start, the level 5 after it; at 125%, of 20
+        let (pieces, width) = layout(&slots, 1.0, &Paint::of(false, None), &mut measure);
+        assert_eq!(pieces[0].mark, Mark::Picture(picture.clone()));
+        assert_eq!((pieces[0].x, pieces[0].w, pieces[0].tall, pieces[0].top(40)), (9, 16, 16, 12));
+        assert_eq!((pieces[1].x, width), (9 + 16 + 5, 9 + 16 + 5 + 14 + 9));
+        let big = layout(&slots, 1.25, &Paint::of(false, None), &mut measure).0;
+        assert_eq!((big[0].w, big[0].tall), (20, 20));
+
+        // Drawn as it is, whatever is under it: on the taskbar at rest, on the plate under the pointer, and in a
+        // contrast theme, which colors everything else its own way
+        let (w, h) = (width, 40);
+        let theme = Paint::of(false, Some(((255, 255, 0), (0, 120, 215), (255, 255, 255))));
+        for (plate, on_plate) in
+            [(None, None), (Some(Paint::of(false, None).hover), None), (Some(theme.hover), theme.contrast)]
+        {
+            let mut bits = vec![0u8; (w * h * 4) as usize];
+            shapes(&mut bits, w, h, &pieces);
+            compose(&mut bits, w, h, &pieces, plate, on_plate, 1.0);
+            pictures(&mut bits, w, h, &pieces);
+            let at = |x: i32, y: i32| bits[((y * w + x) * 4) as usize..][..4].to_vec();
+            // Blue, green, red, alpha
+            assert_eq!(
+                (at(9, 12), at(17, 20), at(24, 27)),
+                (vec![0xA6, 0xB5, 0x12, 255], vec![0xA6, 0xB5, 0x12, 255], vec![0xA6, 0xB5, 0x12, 255])
+            );
+            assert_ne!(at(8, 20), vec![0xA6, 0xB5, 0x12, 255], "and nowhere else");
+            assert_ne!(at(25, 20), vec![0xA6, 0xB5, 0x12, 255]);
+        }
     }
 
     #[test]

@@ -29,6 +29,8 @@ const NO_DEVICES: &str = "\u{E850}";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Device {
     pub glyph: &'static str,
+    /// A picture of the user's in the glyph's place, in its own colors
+    pub picture: Option<crate::icons::Picture>,
     pub name: String,
     /// "37%", "≈15%", empty when the device only says it is charging, "—" without a level
     pub level: String,
@@ -143,6 +145,23 @@ impl Picture {
         pixels[at + 1] = mix(color.1, pixels[at + 1]);
         pixels[at + 2] = mix(color.0, pixels[at + 2]);
         pixels[at + 3] = mix(255, pixels[at + 3]);
+    }
+
+    /// A pixel of another picture laid over one of this one, with this much of it (0 to 1): its red, green, blue and
+    /// alpha, the colors multiplied by the alpha, as they are here.
+    fn lay(&mut self, x: i32, y: i32, pixel: [u8; 4], amount: f32) {
+        if pixel[3] == 0 || amount <= 0.0 || x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let amount = amount.min(1.0);
+        let rest = 1.0 - pixel[3] as f32 / 255.0 * amount;
+        let at = ((y * self.w + x) * 4) as usize;
+        let pixels = self.pixels();
+        let mix = |new: u8, old: u8| (new as f32 * amount + old as f32 * rest).round().min(255.0) as u8;
+        pixels[at] = mix(pixel[2], pixels[at]);
+        pixels[at + 1] = mix(pixel[1], pixels[at + 1]);
+        pixels[at + 2] = mix(pixel[0], pixels[at + 2]);
+        pixels[at + 3] = mix(pixel[3], pixels[at + 3]);
     }
 }
 
@@ -624,13 +643,33 @@ impl Pen<'_> {
         }
     }
 
-    /// What is inside a ring: the kind's glyph, or the lightning alone while it charges without a level.
+    /// What stands for a device, its middle at a place: its kind's glyph `size` large, or the user's picture, 2 px
+    /// smaller, which is about what is seen of the glyph. The picture in its own colors, faint for a device that is
+    /// off, as the glyph is grey then.
+    unsafe fn icon(&mut self, device: &Device, size: f32, cx: f32, cy: f32) {
+        let Some(picture) = &device.picture else {
+            let color = self.paint.glyph(device);
+            return self.centered(Face::Icons, size, device.glyph, cx, cy, color);
+        };
+        let side = self.px(size - 2.0).round().max(1.0) as i32;
+        let own = picture.pixels(side as u32);
+        let half = side as f32 / 2.0;
+        let (left, top) = ((self.px(cx) - half).round() as i32, (self.px(cy) - half).round() as i32);
+        let amount = if device.connected { 1.0 } else { 0.5 };
+        for y in 0..side {
+            for x in 0..side {
+                let at = ((y * side + x) * 4) as usize;
+                self.picture.lay(left + x, top + y, [own[at], own[at + 1], own[at + 2], own[at + 3]], amount);
+            }
+        }
+    }
+
+    /// What is inside a ring: what stands for the device, or the lightning alone while it charges without a level.
     unsafe fn inside(&mut self, device: &Device, cx: f32, cy: f32, glyph: f32, bolt: f32) {
         if device.indeterminate {
             self.bolt_at(cx, cy, bolt);
         } else {
-            let color = self.paint.glyph(device);
-            self.centered(Face::Icons, glyph, device.glyph, cx, cy, color);
+            self.icon(device, glyph, cx, cy);
         }
     }
 
@@ -660,8 +699,7 @@ impl Pen<'_> {
             if device.indeterminate {
                 self.bolt_at(cx, cy, 18.0);
             } else {
-                let color = self.paint.glyph(device);
-                self.centered(Face::Icons, 15.0, device.glyph, cx, cy - 7.5, color);
+                self.icon(device, 15.0, cx, cy - 7.5);
                 self.level(device, Side::Middle, cx, (cy + 1.5, 14.0), 12.0, None, 9.0, false);
             }
             if device.tone == Tone::Bad {
@@ -721,8 +759,7 @@ impl Pen<'_> {
     unsafe fn list(&mut self, devices: &[&Device]) {
         for (i, device) in devices.iter().enumerate() {
             let top = 14.0 + 53.0 * i as f32;
-            let color = self.paint.glyph(device);
-            self.centered(Face::Icons, 20.0, device.glyph, 30.0, top + 25.0, color);
+            self.icon(device, 20.0, 30.0, top + 25.0);
             if device.tone == Tone::Bad {
                 self.badge(41.0, top + 15.0, 14.0);
             }
@@ -870,6 +907,7 @@ mod tests {
     fn device(kind: DeviceKind, name: &str, level: i32, tone: Tone) -> Device {
         Device {
             glyph: glyph(kind),
+            picture: None,
             name: name.into(),
             level: format!("{level}%"),
             fill: level as f32 / 100.0,
@@ -947,6 +985,43 @@ mod tests {
                 assert!(count(&mut picture, (0xF3, 0xF3, 0xF3)) > 20, "{kind:?} {size:?} at {scale}: text is seen");
             }
         }
+    }
+
+    #[test]
+    fn a_picture_of_the_users_stands_in_its_glyphs_place_in_its_own_colors() {
+        let _one = alone();
+        let file = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#12B5A6"/></svg>"##;
+        let picture = crate::icons::Picture::read("dot.svg", file).unwrap();
+        let own = (0x12, 0xB5, 0xA6);
+        let pictured = |connected: bool| {
+            let mut content = content(6);
+            // The first device, on the air; the fifth, which is off
+            let at = if connected { 0 } else { 4 };
+            content.devices[at].picture = Some(picture.clone());
+            content.next = Some(0);
+            content
+        };
+        // In every layout, a square 2 px smaller than the glyph it stands for: in the large list 18 by 18
+        for (kind, size) in LOOKS {
+            let look = Look { kind, size, colorful: false, hover: false };
+            assert_eq!(count(&mut unsafe { draw(look, &content(6), 1.0, None) }.unwrap(), own), 0);
+            let mut drawn = unsafe { draw(look, &pictured(true), 1.0, None) }.unwrap();
+            let pixels = count(&mut drawn, own);
+            assert!(pixels >= 13 * 13, "{kind:?} {size:?}: {pixels} pixels of the picture");
+        }
+        let list = Look { kind: Kind::List, size: Size::Large, colorful: false, hover: false };
+        let mut drawn = unsafe { draw(list, &pictured(true), 1.0, None) }.unwrap();
+        assert_eq!(count(&mut drawn, own), 18 * 18);
+        let w = drawn.w;
+        let at = |p: &mut Picture, x: i32, y: i32| p.pixels()[((y * w + x) * 4) as usize..][..3].to_vec();
+        // Its middle where the glyph's is: 30 from the left, 25 below the row's top
+        assert_eq!((at(&mut drawn, 21, 30), at(&mut drawn, 38, 47)), (vec![0xA6, 0xB5, 0x12], vec![0xA6, 0xB5, 0x12]));
+        assert_ne!(at(&mut drawn, 20, 30), vec![0xA6, 0xB5, 0x12]);
+        // Faint for a device that is off: half of it over the window's color
+        let mut off = unsafe { draw(list, &pictured(false), 1.0, None) }.unwrap();
+        assert_eq!(count(&mut off, own), 0);
+        let half = |color: u8| ((color as f32 + 0x20 as f32) / 2.0).round() as u8;
+        assert_eq!(at(&mut off, 30, 14 + 53 * 4 + 25), vec![half(0xA6), half(0xB5), half(0x12)]);
     }
 
     #[test]

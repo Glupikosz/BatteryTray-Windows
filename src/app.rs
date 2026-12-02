@@ -536,6 +536,70 @@ impl App {
         }
     }
 
+    /// A kind picked under "Icon" in a device's menu: its place among the kinds that can be picked.
+    pub fn pick_device_kind(&mut self, id: &str, kind: i32) {
+        use crate::reading::DeviceKind;
+        let Some(&kind) = usize::try_from(kind).ok().and_then(|i| DeviceKind::PICKED.get(i)) else { return };
+        let Some(own) = self.rows().iter().find(|r| r.id == id).map(|r| r.own_kind()) else { return };
+        if self.settings.pick_kind(id, kind, own) {
+            self.settings_changed();
+        }
+    }
+
+    /// The device's own picture, picked again in its menu after a kind was picked over it.
+    pub fn pick_device_picture(&mut self, id: &str) {
+        if self.settings.pick_picture(id) {
+            self.settings_changed();
+        }
+    }
+
+    /// "Back to automatic" in a device's menu: its own kind's symbol again, its picture given up.
+    pub fn reset_device_icon(&mut self, id: &str) {
+        let (changed, picture) = self.settings.reset_icon(id);
+        self.drop_unused_icon(picture);
+        if changed {
+            self.settings_changed();
+        }
+    }
+
+    /// A file picked or dropped in the icon window: the window shows it, nothing is kept yet.
+    pub fn show_icon_candidate(&self, file: &std::path::Path) {
+        if let Some(view) = &self.main {
+            view.show_icon_candidate(file);
+        }
+    }
+
+    /// "Done" in the icon window: the picture it shows is copied into the Icons folder and stands for the device from
+    /// now on, everywhere. A file that can't be taken after all leaves the device as it was, and the window says so.
+    pub fn accept_device_icon(&mut self, id: &str) {
+        let Some(file) = self.main.as_ref().and_then(|view| view.icon_candidate()) else { return };
+        match crate::icons::import(&file) {
+            Ok(name) => {
+                log::write(&format!("icon {name} for {id}"));
+                let before = self.settings.set_picture(id, &name);
+                self.drop_unused_icon(before);
+                if let Some(view) = &self.main {
+                    view.close_icon_dialog();
+                }
+                // Also when the settings name the same file as before: what is in it may be new
+                self.settings_changed();
+            }
+            Err(e) => {
+                log::write(&format!("icon file not taken: {e:?}"));
+                if let Some(view) = &self.main {
+                    view.icon_refused(&e);
+                }
+            }
+        }
+    }
+
+    /// A picture a device had until now: its copy goes from the Icons folder unless a device still has it.
+    fn drop_unused_icon(&self, picture: Option<String>) {
+        if let Some(name) = picture.filter(|name| !self.settings.picture_in_use(name)) {
+            crate::icons::remove(&name);
+        }
+    }
+
     pub fn dismiss_autostart_banner(&mut self) {
         self.edit(|s| s.autostart_banner_dismissed = true);
     }
@@ -761,6 +825,7 @@ impl App {
                 id: r.id.clone(),
                 name: r.name.clone(),
                 kind: r.kind(),
+                picture: r.icon.picture.clone(),
                 level: (if i == 0 { self.settings.low_for(&r.id) - 2 } else { self.settings.critical_for(&r.id) - 1 })
                     .max(0),
                 critical: i > 0,
@@ -771,6 +836,7 @@ impl App {
                 id: "test".into(),
                 name: t("name.mouse"),
                 kind: crate::reading::DeviceKind::Mouse,
+                picture: None,
                 level: (self.settings.low_percent - 2).max(0),
                 critical: false,
             });
@@ -1037,6 +1103,7 @@ impl App {
         if let Some(strip) = &self.strip {
             let slot = |b: &view::BarSlot| strip::Slot {
                 glyph: crate::main_view::glyph(b.kind),
+                picture: b.picture.as_deref().and_then(crate::icons::get),
                 level: b.level.clone(),
                 tone: b.tone,
                 power: b.power,

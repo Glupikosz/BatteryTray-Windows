@@ -67,7 +67,13 @@ fn devices(count: usize) -> Vec<batterytray::rows::DeviceRow> {
                 level: Some(37 + 9 * i as i32),
                 ..DeviceReading::new(&id, name, kind, "2.4")
             };
-            batterytray::rows::DeviceRow { id, current: Some(reading.clone()), last: Some(reading), name: name.into() }
+            batterytray::rows::DeviceRow {
+                id,
+                current: Some(reading.clone()),
+                last: Some(reading),
+                name: name.into(),
+                icon: Default::default(),
+            }
         })
         .collect()
 }
@@ -93,6 +99,7 @@ pub fn main() {
                     id: "m".into(),
                     name: "Razer Barracuda X".into(),
                     kind: DeviceKind::Headset,
+                    picture: None,
                     level: 10,
                     critical: true,
                 }],

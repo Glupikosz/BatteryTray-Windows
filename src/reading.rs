@@ -18,6 +18,24 @@ pub enum DeviceKind {
 }
 
 impl DeviceKind {
+    /// The kinds a device can be given by hand (Windows: "Icon" in its menu), in the order they are offered.
+    pub const PICKED: [DeviceKind; 4] = [Self::Headset, Self::Mouse, Self::Keyboard, Self::Gamepad];
+
+    /// A kind given by hand as settings.json names it; None for a kind that can't be given.
+    pub fn picked_name(self) -> Option<&'static str> {
+        match self {
+            Self::Headset => Some("headset"),
+            Self::Mouse => Some("mouse"),
+            Self::Keyboard => Some("keyboard"),
+            Self::Gamepad => Some("gamepad"),
+            Self::Other | Self::Phone | Self::Tablet => None,
+        }
+    }
+
+    pub fn from_picked_name(name: &str) -> Option<Self> {
+        Self::PICKED.into_iter().find(|kind| kind.picked_name() == Some(name))
+    }
+
     fn from_number(n: u64) -> Self {
         match n {
             0 => Self::Headset,
