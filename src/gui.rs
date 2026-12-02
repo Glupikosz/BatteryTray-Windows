@@ -261,19 +261,29 @@ pub fn hwnd(window: &slint::Window) -> Option<HWND> {
 /// Windows' own "Open" dialog for a sound file, listing WAV and MP3; None when it is cancelled. It runs a loop of its
 /// own until it closes, so the app's state has to be free while it is open (as for the tray's menu).
 pub fn pick_sound_file(owner: Option<HWND>) -> Option<std::path::PathBuf> {
-    use windows::core::{w, PCWSTR};
+    pick_file(owner, &crate::loc::t("sounds.files"), windows::core::w!("*.wav;*.mp3"))
+}
+
+/// The same for a picture that is to stand for a device: every kind of picture file the app reads (icons.rs).
+pub fn pick_icon_file(owner: Option<HWND>) -> Option<std::path::PathBuf> {
+    let endings: Vec<String> = crate::icons::extensions().iter().map(|ending| format!("*.{ending}")).collect();
+    let pattern = crate::win::wide(&endings.join(";"));
+    pick_file(owner, &crate::loc::t("icon.files"), windows::core::PCWSTR(pattern.as_ptr()))
+}
+
+/// The "Open" dialog for one kind of files, named `kind` in its list: the files that match `pattern`.
+fn pick_file(owner: Option<HWND>, kind: &str, pattern: windows::core::PCWSTR) -> Option<std::path::PathBuf> {
+    use windows::core::PCWSTR;
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{
         FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
     };
-    let name = crate::win::wide(&crate::loc::t("sounds.files"));
+    let name = crate::win::wide(kind);
     // COM is set up on the UI thread already: winit does it for drag and drop
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        dialog
-            .SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.wav;*.mp3") }])
-            .ok()?;
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: pattern }]).ok()?;
         let options = dialog.GetOptions().ok()?;
         dialog.SetOptions(options | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
         dialog.Show(owner).ok()?;

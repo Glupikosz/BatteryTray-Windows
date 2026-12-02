@@ -50,6 +50,14 @@ export global Palette {
     out property <color> dialog-scrim: pick(#0000004D, #000000A0);
     // The place a dragged device would drop into
     out property <color> accent-wash: pick(rgba(0, 95, 184, 0.06), rgba(96, 205, 255, 0.06));
+    // Under the chosen one of a row of icons, which keeps its own colours: the accent, faint, and under the pointer
+    out property <color> accent-tint: pick(rgba(0, 95, 184, 0.08), rgba(96, 205, 255, 0.12));
+    out property <color> accent-tint-hover: pick(rgba(0, 95, 184, 0.14), rgba(96, 205, 255, 0.2));
+    // A dashed outline that invites a file: the paperclip, the place a picture is dropped on
+    out property <color> dash: pick(#9A9A9A, #7A7A7A);
+    // The taskbar of the same theme and its text, where a window shows how something looks there
+    out property <color> taskbar: pick(#EEEEEE, #1C1C1C);
+    out property <color> taskbar-text: pick(#1A1A1A, #FFFFFF);
     // A switch: the frame and the knob when off, the knob when on (on the accent)
     out property <color> switch-stroke: pick(#8B8B8B, #9A9A9A);
     out property <color> knob-off: pick(#5F5F5F, #CFCFCF);
@@ -104,6 +112,16 @@ export component Glyph inherits Text {
     font-size: 20px;
     color: Palette.secondary;
     vertical-alignment: center;
+    accessible-role: none;
+}
+
+// A picture of the user's that stands for a device in place of its kind's glyph (icons.rs), in its own colours. As
+// wide as `size` in whole pixels of the screen, and Rust makes the picture exactly that large (icons::side), so it is
+// shown pixel for pixel: the renderer has no smooth scaling.
+export component Picture inherits Image {
+    in property <length> size: 20px;
+    width: round(self.size / 1phx) * 1phx;
+    height: self.width;
     accessible-role: none;
 }
 

@@ -75,7 +75,15 @@ pub fn level_tone(level: Option<i32>, charging: bool, online: bool, id: &str, s:
 pub struct DeviceView {
     pub id: String,
     pub name: String,
+    /// The kind it is shown as: the one given by hand, else its own
     pub kind: DeviceKind,
+    /// The user's picture in place of the kind's symbol: a file of the Icons folder
+    pub picture: Option<String>,
+    /// For the device's menu: the kind the device says it is, the picture it has (shown, or only kept while a kind
+    /// is given over it), and whether what stands for it is anything but its own kind's symbol
+    pub own_kind: DeviceKind,
+    pub own_picture: Option<String>,
+    pub custom_icon: bool,
     pub subtitle: String,
     pub connected: bool,
     pub pinned: bool,
@@ -181,6 +189,10 @@ pub fn device_view(row: &DeviceRow, s: &AppSettings, now: DateTime<Local>) -> De
         id: row.id.clone(),
         name: row.name.clone(),
         kind: row.kind(),
+        picture: row.icon.picture.clone(),
+        own_kind: row.own_kind(),
+        own_picture: ds.icon.clone(),
+        custom_icon: row.picture().is_some() || row.kind() != row.own_kind(),
         subtitle: parts.join(" · "),
         connected: row.online(),
         pinned: s.is_pinned(&row.id),
@@ -305,6 +317,8 @@ pub struct TrayView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BarSlot {
     pub kind: DeviceKind,
+    /// The user's picture in place of the kind's symbol
+    pub picture: Option<String>,
     /// "37", "≈15" for an estimate, empty when the device only says it is charging
     pub level: String,
     pub tone: Tone,
@@ -394,6 +408,7 @@ fn bar_slot(r: &DeviceRow, c: &DeviceReading, s: &AppSettings) -> BarSlot {
     let power = c.charging || c.full_on_charger;
     BarSlot {
         kind: r.kind(),
+        picture: r.icon.picture.clone(),
         level: c.level.map(|l| format!("{}{l}", if c.estimate { "≈" } else { "" })).unwrap_or_default(),
         tone: level_tone(c.level, power, true, &r.id, s),
         power,
@@ -431,6 +446,8 @@ pub struct WidgetDevice {
     pub id: String,
     pub name: String,
     pub kind: DeviceKind,
+    /// The user's picture in place of the kind's symbol
+    pub picture: Option<String>,
     pub connected: bool,
     /// The level now, or for a device that is off the last one seen
     pub level: Option<i32>,
@@ -486,6 +503,7 @@ fn widget_device(row: &DeviceRow, s: &AppSettings) -> WidgetDevice {
         id: row.id.clone(),
         name: row.name.clone(),
         kind: row.kind(),
+        picture: row.icon.picture.clone(),
         connected: false,
         level,
         level_text: level_text(level, estimate, false),
@@ -541,21 +559,23 @@ fn capitalized(text: &str) -> String {
 }
 
 /// The devices the overlay shows: on the air and not hidden, in the order of the list (never by level). Names are
-/// shown for kinds that occur more than once, or for all when the settings say so.
+/// shown for devices that look the same there (one kind's symbol, or one picture of the user's), or for all when the
+/// settings say so.
 pub fn overlay_select<'a>(rows: &'a [DeviceRow], settings: &AppSettings) -> Vec<(&'a DeviceRow, bool)> {
     let shown: Vec<&DeviceRow> = crate::rows::list_order(rows, settings)
         .into_iter()
         .filter(|r| r.online() && !settings.device(&r.id).hidden)
         .collect();
-    let kinds: Vec<DeviceKind> = shown.iter().map(|r| r.kind()).collect();
-    let duplicate = |k: DeviceKind| kinds.iter().filter(|&&x| x == k).count() > 1;
-    shown.into_iter().map(|r| (r, settings.overlay_show_names || duplicate(r.kind()))).collect()
+    let twice = |r: &DeviceRow| shown.iter().filter(|other| other.looks_like(r)).count() > 1;
+    shown.iter().map(|&r| (r, settings.overlay_show_names || twice(r))).collect()
 }
 
 /// One device in the overlay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverlayEntryView {
     pub kind: DeviceKind,
+    /// The user's picture in place of the kind's symbol
+    pub picture: Option<String>,
     pub name: String,
     pub show_name: bool,
     pub level: String,
@@ -572,6 +592,7 @@ pub fn overlay_entries(rows: &[DeviceRow], s: &AppSettings) -> Vec<OverlayEntryV
             let power = c.charging || c.full_on_charger;
             OverlayEntryView {
                 kind: row.kind(),
+                picture: row.icon.picture.clone(),
                 name: row.name.clone(),
                 show_name,
                 level: match c.level {
@@ -593,7 +614,13 @@ mod tests {
 
     fn row(id: &str, kind: DeviceKind, online: bool) -> DeviceRow {
         let reading = DeviceReading { online, level: Some(50), ..DeviceReading::new(id, id, kind, "2.4 GHz") };
-        DeviceRow { id: id.into(), current: Some(reading.clone()), last: Some(reading), name: id.into() }
+        DeviceRow {
+            id: id.into(),
+            current: Some(reading.clone()),
+            last: Some(reading),
+            name: id.into(),
+            icon: rows::Icon::default(),
+        }
     }
 
     fn ids(list: &[DeviceView]) -> Vec<&str> {
@@ -816,6 +843,64 @@ mod tests {
         let v = update_view(&status);
         assert_eq!(v.banner_text, "Downloading version 99.0.0: 40%");
         assert!(v.banner_visible && !v.banner_button_visible && !v.install_visible);
+    }
+
+    #[test]
+    fn a_kind_or_a_picture_of_the_users_tells_two_devices_apart() {
+        let readings: Vec<DeviceReading> = ["a", "b"]
+            .iter()
+            .map(|id| DeviceReading {
+                online: true,
+                level: Some(50),
+                ..DeviceReading::new(*id, *id, DeviceKind::Mouse, "")
+            })
+            .collect();
+        // Whether the overlay names each: only those that look the same there
+        let named = |settings: &AppSettings| -> Vec<bool> {
+            let rows = rows::rows(readings.clone(), &[], settings);
+            overlay_select(&rows, settings).iter().map(|(_, named)| *named).collect()
+        };
+        let mut settings = AppSettings { overlay_show_names: false, ..Default::default() };
+        assert_eq!(named(&settings), [true, true], "two mice");
+        settings.set_picture("a", "hexa.ico");
+        assert_eq!(named(&settings), [false, false]);
+        settings.set_picture("b", "hexa.ico");
+        assert_eq!(named(&settings), [true, true], "one picture for both");
+        settings.reset_icon("a");
+        settings.reset_icon("b");
+        settings.pick_kind("b", DeviceKind::Keyboard, DeviceKind::Mouse);
+        assert_eq!(named(&settings), [false, false]);
+
+        // What the windows are told: the kind shown everywhere, and for the device's menu what it is by itself
+        settings.set_picture("a", "hexa.ico");
+        let rows = rows::rows(readings.clone(), &[], &settings);
+        let now = Local::now();
+        let (a, b) = (device_view(&rows[0], &settings, now), device_view(&rows[1], &settings, now));
+        assert_eq!(
+            (a.kind, a.own_kind, a.picture.as_deref(), a.custom_icon),
+            (DeviceKind::Mouse, DeviceKind::Mouse, Some("hexa.ico"), true)
+        );
+        assert_eq!(
+            (b.kind, b.own_kind, b.picture.as_deref(), b.custom_icon),
+            (DeviceKind::Keyboard, DeviceKind::Mouse, None, true)
+        );
+        let tray = tray_view(&rows, &settings);
+        assert_eq!(
+            tray.bar.iter().map(|s| (s.kind, s.picture.as_deref())).collect::<Vec<_>>(),
+            [(DeviceKind::Mouse, Some("hexa.ico")), (DeviceKind::Keyboard, None)]
+        );
+        let overlay = overlay_entries(&rows, &settings);
+        assert_eq!((overlay[0].picture.as_deref(), overlay[1].kind), (Some("hexa.ico"), DeviceKind::Keyboard));
+        let widgets = widget_view(&rows, &settings);
+        assert_eq!(
+            (widgets.devices[0].picture.as_deref(), widgets.devices[1].kind),
+            (Some("hexa.ico"), DeviceKind::Keyboard)
+        );
+        // A kind picked over the picture: the picture is kept for the menu's row, and isn't shown
+        settings.pick_kind("a", DeviceKind::Mouse, DeviceKind::Mouse);
+        let rows = rows::rows(readings.clone(), &[], &settings);
+        let a = device_view(&rows[0], &settings, now);
+        assert_eq!((a.picture, a.own_picture.as_deref(), a.custom_icon), (None, Some("hexa.ico"), false));
     }
 
     #[test]

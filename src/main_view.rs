@@ -9,6 +9,7 @@ use crate::feedback;
 use crate::gui::{self, DeviceItem, Kind, MainWindow};
 use crate::hid;
 use crate::hotkey::{self, Gesture};
+use crate::icons;
 use crate::list_diff::{self, Step};
 use crate::loc::{self, t};
 use crate::reading::DeviceKind;
@@ -25,6 +26,7 @@ use chrono::{DateTime, Local};
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -50,6 +52,8 @@ pub struct MainView {
     /// The sounds as the lists show them now: a place in a list is a place here, whatever has happened to the Sounds
     /// folder since
     sounds: RefCell<Vec<Choice>>,
+    /// The picture the icon window shows: the file picked or dropped there, read. Nothing is kept of it until "Done"
+    candidate: RefCell<Option<(PathBuf, icons::Picture)>>,
     /// Keeps "N min ago" fresh
     _clock: slint::Timer,
 }
@@ -68,9 +72,12 @@ impl MainView {
             offline: Rc::new(VecModel::default()),
             hidden: Rc::new(VecModel::default()),
             sounds: RefCell::new(Vec::new()),
+            candidate: RefCell::new(None),
             _clock: slint::Timer::default(),
             ui,
         };
+        // Windows lets nothing be dragged from Explorer into a window that runs with admin rights
+        view.ui.set_icon_can_drop(!win::is_elevated());
         // Handed over once: a model given again would build every row anew
         view.ui.set_pinned_devices(ModelRc::from(view.pinned.clone()));
         view.ui.set_connected_devices(ModelRc::from(view.connected.clone()));
@@ -250,9 +257,62 @@ impl MainView {
         self.ui.set_shortcut_error(t(if valid { "overlay.conflict" } else { "overlay.invalid" }).into());
     }
 
+    /// How many of the screen's pixels one of the window's is: the window's own, once Windows has made it; until
+    /// then that of the primary screen, where it opens.
+    fn scale(&self) -> f32 {
+        gui::window_rect(self.ui.window()).map(|(_, scale)| scale).unwrap_or_else(|| gui::primary_monitor().1)
+    }
+
+    /// A file picked or dropped in the icon window: shown there as it will look in each place, or said why it isn't
+    /// taken (the picture shown before stays).
+    pub fn show_icon_candidate(&self, file: &Path) {
+        let ui = &self.ui;
+        match icons::Picture::open(file) {
+            Ok(picture) => {
+                let scale = self.scale();
+                let sized = |size: f32| icons::image(&picture, icons::side(size, scale));
+                ui.set_icon_file_big(sized(32.0));
+                ui.set_icon_file_card(sized(20.0));
+                ui.set_icon_file_taskbar(sized(16.0));
+                ui.set_icon_file_overlay(sized(17.0));
+                ui.set_icon_file_name(picture.name().into());
+                let (w, h) = picture.size();
+                ui.set_icon_file_size(format!("{w} × {h}").into());
+                ui.set_icon_file_error("".into());
+                ui.set_icon_file_chosen(true);
+                *self.candidate.borrow_mut() = Some((file.to_path_buf(), picture));
+            }
+            Err(e) => {
+                crate::log::write(&format!("icon file not taken: {e:?}"));
+                self.icon_refused(&e);
+            }
+        }
+    }
+
+    /// Says in the icon window why a file isn't taken.
+    pub fn icon_refused(&self, error: &icons::Error) {
+        let key = match error {
+            icons::Error::NotPicture => "icon.error.kind",
+            icons::Error::TooBig => "icon.error.big",
+            icons::Error::Io(_) => "icon.error.read",
+        };
+        self.ui.set_icon_file_error(t(key).into());
+    }
+
+    /// The file the icon window shows.
+    pub fn icon_candidate(&self) -> Option<PathBuf> {
+        self.candidate.borrow().as_ref().map(|(file, _)| file.clone())
+    }
+
+    /// The icon window closes: its picture was taken.
+    pub fn close_icon_dialog(&self) {
+        self.candidate.borrow_mut().take();
+        self.ui.invoke_close_icon_dialog();
+    }
+
     pub fn refresh(&self, rows: &[DeviceRow], s: &AppSettings) {
         let ui = &self.ui;
-        let mut lists = device_lists(rows, s, Local::now());
+        let mut lists = device_lists(rows, s, Local::now(), self.scale());
         ui.set_none_online(lists.none_online);
 
         // A menu or a name field belongs to its device: when the device leaves the list, it goes too
@@ -352,15 +412,36 @@ fn hold_renaming(lists: &mut DeviceLists, home: usize, index: usize, id: &str) {
     }
 }
 
-/// The rows in the list's order, each in the block it is shown in.
-pub fn device_lists(rows: &[DeviceRow], s: &AppSettings, now: DateTime<Local>) -> DeviceLists {
-    view::device_lists(rows, s, now).map(device_item)
+/// The rows in the list's order, each in the block it is shown in. `scale`: how many of the screen's pixels one of
+/// the window's is, which the users' pictures are made for.
+pub fn device_lists(rows: &[DeviceRow], s: &AppSettings, now: DateTime<Local>, scale: f32) -> DeviceLists {
+    let lists = view::device_lists(rows, s, now);
+    let items = |block: Vec<DeviceView>, row: bool| block.into_iter().map(|d| device_item(d, row, scale)).collect();
+    DeviceLists {
+        pinned: items(lists.pinned, false),
+        connected: items(lists.connected, false),
+        offline: items(lists.offline, true),
+        hidden: items(lists.hidden, true),
+        none_online: lists.none_online,
+    }
 }
 
-/// One device as the window's rows take it.
-pub fn device_item(d: DeviceView) -> DeviceItem {
+/// One device as the window's rows take it: on a card, or in a row of the devices that are off or hidden, where
+/// what stands for it is smaller.
+pub fn device_item(d: DeviceView, row: bool, scale: f32) -> DeviceItem {
+    // A picture that is gone from the folder leaves the kind's glyph
+    let picture = icons::image_of(d.picture.as_deref(), if row { 16.0 } else { 20.0 }, scale);
+    let own_picture = icons::image_of(d.own_picture.as_deref(), 16.0, scale);
     DeviceItem {
         glyph: glyph(d.kind).into(),
+        has_picture: picture.is_some(),
+        picture: picture.unwrap_or_default(),
+        kind: d.kind as i32,
+        own_kind: d.own_kind as i32,
+        has_own_picture: own_picture.is_some(),
+        own_picture: own_picture.unwrap_or_default(),
+        own_picture_name: d.own_picture.unwrap_or_default().into(),
+        custom_icon: d.custom_icon,
         id: d.id.into(),
         name: d.name.into(),
         subtitle: d.subtitle.into(),
@@ -547,6 +628,34 @@ fn connect(ui: &MainWindow) {
     ui.on_device_levels_reset(|id| {
         with_app(|a| a.edit(|s| s.reset_device_levels(&id)));
     });
+    ui.on_device_kind_picked(|id, kind| {
+        with_app(|a| a.pick_device_kind(&id, kind));
+    });
+    ui.on_device_picture_picked(|id| {
+        with_app(|a| a.pick_device_picture(&id));
+    });
+    ui.on_device_icon_reset(|id| {
+        with_app(|a| a.reset_device_icon(&id));
+    });
+    // "Choose a file…" in the icon window: Windows' dialog picks it. From the event loop, with the app's state free,
+    // as for a sound file
+    ui.on_icon_file_asked(|| {
+        slint::Timer::single_shot(Duration::ZERO, || {
+            let owner = with_app(|a| a.main_hwnd()).flatten();
+            if let Some(file) = gui::pick_icon_file(owner) {
+                with_app(|a| a.show_icon_candidate(&file));
+            }
+        });
+    });
+    ui.on_icon_file_accepted(|id| {
+        with_app(|a| a.accept_device_icon(&id));
+    });
+    // On a screen of another scale the pictures are made anew, as large as they are shown there
+    ui.on_pixel_ratio_changed(|| {
+        slint::Timer::single_shot(Duration::ZERO, || {
+            with_app(|a| a.refresh_main());
+        });
+    });
 
     // Closing drops the window and everything it holds; it is built again the next time it opens. What is open in
     // it is settled first, as when it loses the focus: a name being typed is saved
@@ -626,6 +735,26 @@ fn connect(ui: &MainWindow) {
                     });
                 }
                 EventResult::PreventDefault
+            }
+            // A file held over the window, taken away again or dropped on it: the icon window's, while it is open
+            WindowEvent::HoveredFile(_) | WindowEvent::HoveredFileCancelled | WindowEvent::DroppedFile(_) => {
+                let (held, dropped) = match event {
+                    WindowEvent::HoveredFile(_) => (true, None),
+                    WindowEvent::DroppedFile(file) => (false, Some(file.clone())),
+                    _ => (false, None),
+                };
+                let weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    if ui.get_icon_dialog_id().is_empty() {
+                        return;
+                    }
+                    ui.set_icon_drop_hover(held);
+                    if let Some(file) = dropped {
+                        with_app(|a| a.show_icon_candidate(&file));
+                    }
+                });
+                EventResult::Propagate
             }
             _ => EventResult::Propagate,
         }

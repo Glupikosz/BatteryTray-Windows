@@ -12,8 +12,9 @@ use std::time::Duration;
 
 /// A sound is cut off after this long, whatever the file holds.
 pub const MAX_PLAY: Duration = Duration::from_secs(10);
-/// The largest file the Sounds folder takes.
-pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+/// The largest file the Sounds folder takes. No limit a sound meets (ten seconds of it are a megabyte or two), only a
+/// guard against a file picked by mistake: Windows holds a WAV whole in memory while it sounds, `MAX_PLAY` at most.
+pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
 /// One of the system's sounds the lists offer by name: what a setting holds, what the lists call it (the file's name,
 /// as the system's own lists of sounds have it - not translated), and the file in the system's folder of sounds.

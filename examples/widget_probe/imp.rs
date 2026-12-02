@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 fn device(kind: DeviceKind, name: &str, level: i32, tone: Tone, detail: &str) -> Device {
     Device {
         glyph: glyph(kind),
+        picture: None,
         name: name.into(),
         level: format!("{level}%"),
         fill: level as f32 / 100.0,
@@ -117,6 +118,17 @@ pub fn main() {
             let look = Look { kind, size, colorful: false, hover: false };
             save(folder, &format!("widget-{name}-three.png"), look, &demo(false, 3), scale);
             save(folder, &format!("widget-{name}-empty.png"), look, &demo(false, 0), scale);
+        }
+        // Two devices with a picture of the user's in their glyph's place: the keyboard, which is the one to charge
+        // next here, and the one that is off, where it is faint
+        let mut own = demo(false, 6);
+        for device in [2, 5] {
+            own.devices[device].picture = Some(batterytray::icons::sample());
+        }
+        own.next = Some(2);
+        for (name, kind, size) in LOOKS {
+            let look = Look { kind, size, colorful: false, hover: false };
+            save(folder, &format!("widget-{name}-icon.png"), look, &own, scale);
         }
         let next = Look { kind: WidgetKind::Next, size: WidgetSize::Small, colorful: false, hover: false };
         save(folder, "widget-next-none-online.png", next, &Content { next: None, ..demo(false, 6) }, scale);

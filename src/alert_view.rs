@@ -146,14 +146,23 @@ impl AlertView {
         let critical = due.iter().any(|d| d.critical);
         self.ui.set_critical(critical);
         self.ui.set_snooze_text(tf("alert.snooze", &[&repeat_minutes]).into());
+        // The users' pictures as large as the window shows them: at its own scale, or at that of the primary screen,
+        // where it opens
+        let scale =
+            gui::window_rect(self.ui.window()).map(|(_, scale)| scale).unwrap_or_else(|| gui::primary_monitor().1);
         self.rows.set_vec(
             due.iter()
-                .map(|d| AlertRow {
-                    glyph: crate::main_view::glyph(d.kind).into(),
-                    name: d.name.clone().into(),
-                    level: format!("{}%", d.level).into(),
-                    percent: d.level,
-                    critical: d.critical,
+                .map(|d| {
+                    let picture = crate::icons::image_of(d.picture.as_deref(), 20.0, scale);
+                    AlertRow {
+                        glyph: crate::main_view::glyph(d.kind).into(),
+                        has_picture: picture.is_some(),
+                        picture: picture.unwrap_or_default(),
+                        name: d.name.clone().into(),
+                        level: format!("{}%", d.level).into(),
+                        percent: d.level,
+                        critical: d.critical,
+                    }
                 })
                 .collect::<Vec<_>>(),
         );

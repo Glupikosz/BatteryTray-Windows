@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 fn slot(kind: DeviceKind, level: &str, tone: Tone, power: bool) -> Slot {
-    Slot { glyph: glyph(kind), level: level.into(), tone, power }
+    Slot { glyph: glyph(kind), picture: None, level: level.into(), tone, power }
 }
 
 /// The demo's devices: a headset, a mouse that charges, a keyboard below its reminder level with an estimated level.
@@ -142,6 +142,13 @@ pub fn main() {
         };
         save(folder, "strip-charging.png", &charging, scale, false);
         save(folder, "strip-charging-100.png", &charging, 1.0, false);
+        // A device with a picture of the user's in its glyph's place, in its own colors on either taskbar
+        for (mode, light) in [("dark", false), ("light", true)] {
+            let mut own = demo(light);
+            own.slots[2].picture = Some(batterytray::icons::sample());
+            save(folder, &format!("strip-icon-{mode}.png"), &own, scale, false);
+            save(folder, &format!("strip-icon-{mode}-hover.png"), &own, scale, true);
+        }
         // The same row at 100% and 200%, to see the sizes hold
         save(folder, "strip-dark-100.png", &demo(false), 1.0, true);
         save(folder, "strip-dark-200.png", &demo(false), 2.0, true);

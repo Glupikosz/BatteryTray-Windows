@@ -20,6 +20,8 @@ pub mod hid;
 #[cfg(windows)]
 pub mod hotkey;
 pub mod http;
+#[cfg(windows)]
+pub mod icons;
 pub mod list_diff;
 pub mod loc;
 pub mod log;

@@ -1008,6 +1008,7 @@ pub fn content(view: &crate::view::WidgetView, light: bool, now: chrono::DateTim
             };
             Device {
                 glyph: crate::main_view::glyph(d.kind),
+                picture: d.picture.as_deref().and_then(crate::icons::get),
                 name: d.name.clone(),
                 level: d.level_text.clone(),
                 fill: d.fill,
@@ -1031,6 +1032,7 @@ pub fn sample(light: bool) -> Content {
     use crate::view::Tone;
     let device = |kind, name: &str, level: i32, tone: Tone, detail: String| Device {
         glyph: crate::main_view::glyph(kind),
+        picture: None,
         name: name.into(),
         level: format!("{level}%"),
         fill: level as f32 / 100.0,
@@ -1100,8 +1102,20 @@ mod tests {
         };
         let off = DeviceReading { online: false, ..seen.clone() };
         let rows = [
-            DeviceRow { id: "a".into(), current: Some(on.clone()), last: Some(on), name: "Headset".into() },
-            DeviceRow { id: "b".into(), current: Some(off), last: Some(seen), name: "Pad".into() },
+            DeviceRow {
+                id: "a".into(),
+                current: Some(on.clone()),
+                last: Some(on),
+                name: "Headset".into(),
+                icon: Default::default(),
+            },
+            DeviceRow {
+                id: "b".into(),
+                current: Some(off),
+                last: Some(seen),
+                name: "Pad".into(),
+                icon: Default::default(),
+            },
         ];
         let shown = content(&widget_view(&rows, &AppSettings::default()), true, now);
         assert!(shown.light);
