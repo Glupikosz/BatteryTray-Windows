@@ -3,10 +3,13 @@
 // closes on its own after a few seconds (a line along its bottom edge shows the time left). It never takes focus (see
 // gui.rs), so it doesn't interrupt typing or a game.
 
-import { Palette, T, Glyph, Btn, IconButton } from "theme.slint";
+import { Palette, T, Glyph, Btn, IconButton, Picture } from "theme.slint";
 
 export struct AlertRow {
     glyph: string,
+    // A picture of the user's in place of the glyph, 20px
+    has-picture: bool,
+    picture: image,
     name: string,
     level: string,
     percent: int,
@@ -75,11 +78,17 @@ export component AlertWindow inherits Window {
                     height: 40px;
                     border-radius: 8px;
                     background: Palette.stroke;
-                    Glyph {
+                    if !item.has-picture: Glyph {
                         text: item.glyph;
                         font-size: 20px;
                         color: Palette.text;
                         horizontal-alignment: center;
+                    }
+                    if item.has-picture: Picture {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 20px;
+                        source: item.picture;
                     }
                 }
                 VerticalLayout {

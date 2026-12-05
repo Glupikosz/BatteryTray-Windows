@@ -13,7 +13,7 @@
 ## Every device in one window
 
 - Connected devices as cards with their percentage and charging state; the ones that are off with their last known level and when it was seen.
-- Each device's **⋯** menu renames it, pins it to the top, hides it under "Hidden" (an eye button brings it back) or gives it reminder levels of its own.
+- Each device's **⋯** menu renames it, pins it to the top, hides it under "Hidden" (an eye button brings it back) or gives it reminder levels of its own. On Windows it also gives the device another icon: a headset, a mouse, a keyboard or a gamepad, or a picture of your own.
 - Drag a card to change the order; the menu bar, the taskbar and the overlay follow it.
 - New devices show up by themselves within seconds of being connected; "Refresh battery levels" looks right away.
 
@@ -22,7 +22,7 @@
 - **Its own window, not a toast:** always on top in the corner of the screen, so Do Not Disturb doesn't hide it, and it never takes the focus from a game.
 - **"Remind me in N min"** or **"Don't remind me until it's charged"**. Left unanswered, it closes after 10 seconds while you're at the computer (a line along its bottom edge shows the time left; 1 to 15 seconds in **Settings → Reminders**, or it stays until you answer) and comes back after the repeat interval, 10 minutes by default. While you're away from the computer it waits for you.
 - **Two levels:** the reminder level (20% by default) and the critical level (10%), where it comes back even if snoozed. Each device can have levels of its own, set in its **⋯** menu: the headset that drains fastest can remind you at 40% while the mouse waits for 15%.
-- **A sound for each reminder** (**Settings → Reminders → Sounds**): the low battery reminder, the critical one and "Charging complete" each play the system's sound, another of the system's sounds, your own WAV or MP3 file (up to 10 MB, the first 10 seconds) or nothing.
+- **A sound for each reminder** (**Settings → Reminders → Sounds**): the low battery reminder, the critical one and "Charging complete" each play the system's sound, another of the system's sounds, your own WAV or MP3 file (up to 100 MB, the first 10 seconds) or nothing.
 - **"Charging complete"** when a device that can tell finishes charging with the cable still in.
 
 ## Overlay over games

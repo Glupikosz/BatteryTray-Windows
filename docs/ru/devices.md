@@ -33,6 +33,7 @@
 | **Jabra**: гарнитуры с адаптером Link 380 / 390, Evolve2 65 Flex и Evolve3 75 на кабеле; **Poly**: гарнитуры Voyager UC с адаптером BT600 | USB-адаптер или кабель | Поддерживается |
 | **Sony** INZONE H5, INZONE H9 II, INZONE Buds, PULSE 3D; **MCHOSE** X9, V9 Pro, V9 Pro 2; FIFINE HT6; VGN OMNISOUND; Lenovo Wireless VoIP | приёмник | Поддерживается |
 | **ATK** N9 Pro, N9 Ultra | донгл 2,4 ГГц `373B:11CB`, `373B:1204`, в Windows | Поддерживается |
+| **ATK** N9 V2 Pro, N9 V2 Ultimate, N9 V2 Ultra | донгл 2,4 ГГц | Поддерживается |
 | Bluetooth-наушники и гарнитуры | Bluetooth | см. [Bluetooth](#bluetooth-apple-телефоны-и-другое) |
 
 ## Мыши
@@ -51,10 +52,10 @@
 | Другие мыши на платформе Rongyuan: **Attack Shark**, Akko, MonsGeek и другие, 88 моделей приёмников | приёмник 2,4 ГГц | Поддерживается |
 | **Attack Shark V3 Pro** | приёмник 2,4 ГГц `1D57:FA60`, зарядная станция | ✅ Проверено |
 | Другие мыши на приёмниках Xenta: **Attack Shark** X11, X11 SE, X11 Pro, X3, X3 Max, X3 Pro, X1, X6 / R1, V3, V6, X8 Pro, X8 SE, X8 Plus, G3 Pro; **FURYCUBE** F1, F1 Pro, F3, G3, G9, G9 PRO, G11, G13S; **Delux** M600 Pro / M900 Pro / M900 Mini; **Inphic** IN6 / IN6 SE, IN9 / IN9 Ultra / In9 Pro, IN10 / IN10 MAX, INX; **MAMBASNAKE** M3; **IO** Nova SE | приёмник 2,4 ГГц `1D57:FA60` или `1D57:FA65` либо кабель | Поддерживается |
-| **VXE / VGN** R1 PRO / PRO MAX, R1 SE / SE+, Dragonfly R1, Dragonfly F2 / F2 Ultra+ | приёмник 2,4 ГГц или кабель | Поддерживается |
+| **VXE / VGN** R1 PRO / PRO MAX, R1 SE / SE+, Dragonfly R1, Dragonfly F2 / F2 Ultra+, MAD R | приёмник 2,4 ГГц или кабель | Поддерживается |
 | **ATK A9 Ultra Max 2.0** | приёмник 2,4 ГГц `373B:11FE` | Поддерживается |
 | Другие мыши **ATK** на её приёмниках 1K, 8K и NearLink (серии X1, A9, F1, U2 и другие), ATK ZERO, VXE R1 NK | приёмник 2,4 ГГц; X1 Pro Max, A9 Plus, A9 Ultimate, A9 Mini+, F1 Ultimate 2.0 — ещё и по кабелю | Поддерживается |
-| Мыши с протоколом CompX: **Lamzu** Atlantis / Thorn, **Scyrox** V8 / V8S / V6, **Pulsar** X2 V2 и донгл CrazyLight 8K, **G-Wolves** HTX Ultra и его приёмник 8K, Kysona M600, Hitscan Hyperlight, Cougar Revenger Pro, Dareu A950 Wing / EM901X, HECATE G5M PRO, CHERRY XTRFY, GravaStar, Redragon M916 Pro / M991, ARDOR GAMING Phantom PRO V2, **Endgame Gear** XM2we / OP1we | приёмник 2,4 ГГц или кабель | Поддерживается |
+| Мыши с протоколом CompX: **Lamzu** Atlantis / Thorn, **Scyrox** V8 / V8S / V6, **Pulsar** X2 V2 и донгл CrazyLight 8K, **G-Wolves** HTX Ultra и его приёмник 8K, Kysona M600, Hitscan Hyperlight, Cougar Revenger Pro, Dareu A950 Wing / EM901X, HECATE G5M PRO, CHERRY XTRFY, GravaStar, Redragon M916 Pro / M991, ARDOR GAMING Phantom PRO V2, Red Square Kiro, **Endgame Gear** XM2we / OP1we | приёмник 2,4 ГГц или кабель | Поддерживается |
 | Мыши на приёмниках **Areson** `25A7:FA7C` (Redragon M693, Fantech Helios Go XD5 и другие под своими названиями) и `25A7:FA07` / `FA08` (Redragon M915RGB-WL, M913) | приёмник 2,4 ГГц или кабель | Поддерживается |
 | **Ardor Renegade** | приёмник 2,4 ГГц `25A7:FA4A` | ✅ Проверено |
 | **AJAZZ T520 Max** | приёмник 2,4 ГГц `A8A5:2266` или кабель `A8A4:2266` | ✅ Проверено |
@@ -125,7 +126,7 @@
 - **Razer BlackShark V3** опрашивается раз в пять минут: при более частых запросах гарнитура теряет связь 2,4 ГГц. Поэтому её заряд может быть несколько минут давности.
 - **ASUS ROG Omni Receiver**: мышь и клавиатура на одном приёмнике показаны по отдельности.
 - **ASTRO A50**: переключатель базовой станции должен стоять в положении PC, и пока открыт ASTRO Command Center, станцию прочитать нельзя.
-- **Гарнитуры ATK N9** нельзя прочитать, пока открыт ATK HUB: работать с донглом одновременно они не могут.
+- **Гарнитуры ATK N9 Pro и N9 Ultra** (первые, не V2) нельзя прочитать, пока открыт ATK HUB: работать с донглом одновременно они не могут.
 - **Sony PULSE 3D** и **мыши Incott** сообщают о себе только при изменениях, поэтому появляются чуть позже, чем их включили или сдвинули.
 - **Геймпады Xbox по Bluetooth Classic** появляются после того, как геймпад прислал отчёт о батарее.
 - **Bluetooth-устройства** показываются только пока подключены: после отключения Windows хранит устаревший процент. В Windows заряд устройства Bluetooth LE читается с самого устройства. На Mac Bluetooth-устройство появляется, когда оно подключено и macOS знает его заряд; устройствам Bluetooth LE, заряд которых macOS сама не показывает, нужно разрешение на Bluetooth.

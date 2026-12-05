@@ -6,6 +6,7 @@
 
 use batterytray::gui::{self, AlertRow, AlertWindow, MainWindow, OverlayEntry, OverlayWindow};
 use batterytray::hotkey::{self, Gesture};
+use batterytray::icons;
 use batterytray::loc::{self, t, tf};
 use batterytray::main_view;
 use batterytray::reading::{DeviceKind, DeviceReading};
@@ -161,12 +162,12 @@ pub fn main() {
     let size = (440.0, 640.0);
 
     // A new window with everything set as the app sets it: the devices, an update known, the settings
-    let open = |rows: &[DeviceRow]| {
+    let open_with = |rows: &[DeviceRow], settings: &AppSettings| {
         let main = MainWindow::new().unwrap();
         let window = last();
         gui::setup_texts(&main.global::<gui::T>());
         gui::set_theme(&main, light);
-        let lists = main_view::device_lists(rows, &settings, now);
+        let lists = main_view::device_lists(rows, settings, now, scale);
         main.set_pinned_devices(ModelRc::from(lists.pinned.as_slice()));
         main.set_connected_devices(ModelRc::from(lists.connected.as_slice()));
         main.set_offline_devices(ModelRc::from(lists.offline.as_slice()));
@@ -216,6 +217,7 @@ pub fn main() {
         main.set_overlay_names(settings.overlay_show_names);
         (main, window)
     };
+    let open = |rows: &[DeviceRow]| open_with(rows, &settings);
 
     let (_main, window) = open(&rows);
     render(&window, scale, size, &folder.join("main-devices.png"));
@@ -249,6 +251,140 @@ pub fn main() {
     lay_out(&window, scale, size);
     main.invoke_start_rename(BARRACUDA.into());
     render(&window, scale, size, &folder.join("main-devices-rename.png"));
+
+    // A device's icon picked by hand. A kind: the mouse shown as a keyboard, which its menu marks and offers to take
+    // back; in a list that goes by kind it stands among the keyboards
+    let mut by_kind = AppSettings::default();
+    by_kind.pick_kind(ATTACK_SHARK, DeviceKind::Keyboard, DeviceKind::Mouse);
+    let kind_rows = sample_rows(&by_kind, now);
+    let (main, window) = open_with(&kind_rows, &by_kind);
+    main.set_banner_visible(false);
+    lay_out(&window, scale, size);
+    main.invoke_open_menu(ATTACK_SHARK.into());
+    render(&window, scale, size, &folder.join("main-devices-icon-kind.png"));
+
+    // What a click in that row asks for, at the places the picture has them: the gamepad's cell, the way back after
+    // the caption, the paperclip; then "Cancel" in the window the paperclip opens
+    let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+    let heard = asked.clone();
+    main.on_device_kind_picked(move |id, kind| heard.borrow_mut().push(format!("{id}: kind {kind}")));
+    let heard = asked.clone();
+    main.on_device_icon_reset(move |id| heard.borrow_mut().push(format!("{id}: reset")));
+    let click = |x: f32, y: f32| {
+        let position = slint::LogicalPosition::new(x, y);
+        window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        lay_out(&window, scale, size);
+    };
+    click(289.5, 456.0);
+    assert!(main.get_menu_id().is_empty(), "an icon picked closes the menu");
+    main.invoke_open_menu(ATTACK_SHARK.into());
+    lay_out(&window, scale, size);
+    click(387.0, 426.0);
+    main.invoke_open_menu(ATTACK_SHARK.into());
+    lay_out(&window, scale, size);
+    click(337.5, 456.0);
+    assert_eq!(*asked.borrow(), [format!("{ATTACK_SHARK}: kind 3"), format!("{ATTACK_SHARK}: reset")]);
+    assert_eq!(main.get_icon_dialog_id(), ATTACK_SHARK, "the paperclip opens the icon window for its device");
+    assert!(main.get_menu_id().is_empty());
+    click(310.0, 450.0);
+    assert!(main.get_icon_dialog_id().is_empty(), "and Cancel closes it");
+    // The keyboard: Tab reaches the row, at the icon the device has (the keyboard's); an arrow moves along it, the
+    // space bar picks, Return too
+    let key = |key: slint::platform::Key| {
+        let text = SharedString::from(key);
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+        lay_out(&window, scale, size);
+    };
+    window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    for (arrows, picks) in [(vec![slint::platform::Key::RightArrow], 3), (vec![slint::platform::Key::LeftArrow; 5], 0)]
+    {
+        main.invoke_open_menu(ATTACK_SHARK.into());
+        lay_out(&window, scale, size);
+        key(slint::platform::Key::Tab);
+        arrows.into_iter().for_each(key);
+        if picks == 3 {
+            render(&window, scale, size, &folder.join("main-devices-icon-keys.png"));
+            key(slint::platform::Key::Return);
+        } else {
+            key(slint::platform::Key::Space);
+        }
+        assert_eq!(asked.borrow().last(), Some(&format!("{ATTACK_SHARK}: kind {picks}")));
+        assert!(main.get_menu_id().is_empty());
+    }
+
+    // A picture of the user's: on a card, in a row of a device that is off (faint), and chosen in the menu's row,
+    // before the paperclip
+    let hexa = icons::sample();
+    icons::stage(&hexa);
+    let mut pictured = settings.clone();
+    pictured.set_picture(RAINY, "hexa.svg");
+    pictured.set_picture(MX_KEYS, "hexa.svg");
+    let picture_rows = sample_rows(&pictured, now);
+    let (main, window) = open_with(&picture_rows, &pictured);
+    main.set_banner_visible(false);
+    render(&window, scale, size, &folder.join("main-devices-icon-picture.png"));
+    main.invoke_open_menu(RAINY.into());
+    render(&window, scale, size, &folder.join("main-devices-icon-picture-menu.png"));
+
+    // A kind picked over the picture: the picture stays in the row, to go back to
+    pictured.pick_kind(RAINY, DeviceKind::Gamepad, DeviceKind::Keyboard);
+    let (main, window) = open_with(&sample_rows(&pictured, now), &pictured);
+    main.set_banner_visible(false);
+    lay_out(&window, scale, size);
+    main.invoke_open_menu(RAINY.into());
+    render(&window, scale, size, &folder.join("main-devices-icon-kept-menu.png"));
+    // A click on the picture's cell, between the line and the paperclip, asks for the picture again
+    let again = Rc::new(RefCell::new(String::new()));
+    let heard = again.clone();
+    main.on_device_picture_picked(move |id| *heard.borrow_mut() = id.into());
+    let position = slint::LogicalPosition::new(337.5, 285.0);
+    window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    assert_eq!(*again.borrow(), RAINY);
+
+    // The window a picture is picked in, which the paperclip opens: empty, with a file held over it, with a file
+    // picked (shown as it will look in each place), and with a file that is no picture
+    let (main, window) = open(&rows);
+    main.set_banner_visible(false);
+    lay_out(&window, scale, size);
+    main.invoke_open_icon_dialog(RAINY.into(), "Rainy 75".into());
+    render(&window, scale, size, &folder.join("main-icon-dialog.png"));
+    main.set_icon_drop_hover(true);
+    render(&window, scale, size, &folder.join("main-icon-dialog-drop.png"));
+    main.set_icon_drop_hover(false);
+    main.set_icon_file_error(t("icon.error.kind").into());
+    render(&window, scale, size, &folder.join("main-icon-dialog-refused.png"));
+    main.set_icon_file_error("".into());
+    let sized = |size: f32| icons::image(&hexa, icons::side(size, scale));
+    main.set_icon_file_big(sized(32.0));
+    main.set_icon_file_card(sized(20.0));
+    main.set_icon_file_taskbar(sized(16.0));
+    main.set_icon_file_overlay(sized(17.0));
+    main.set_icon_file_name("hexa.svg".into());
+    main.set_icon_file_size("24 × 24".into());
+    main.set_icon_file_chosen(true);
+    render(&window, scale, size, &folder.join("main-icon-dialog-chosen.png"));
+    // "Done" takes the picture for the device the window was opened for; the folder button asks for another file
+    let taken = Rc::new(RefCell::new(Vec::<String>::new()));
+    let heard = taken.clone();
+    main.on_icon_file_accepted(move |id| heard.borrow_mut().push(format!("done: {id}")));
+    let heard = taken.clone();
+    main.on_icon_file_asked(move || heard.borrow_mut().push("another file".into()));
+    for (x, y) in [(380.0, 261.0), (130.0, 450.0)] {
+        let position = slint::LogicalPosition::new(x, y);
+        window.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    }
+    assert_eq!(*taken.borrow(), ["another file".to_string(), format!("done: {RAINY}")]);
+    // On a window that runs with admin rights nothing can be dropped: the empty window doesn't ask for it
+    let (main, window) = open(&rows);
+    main.set_banner_visible(false);
+    main.set_icon_can_drop(false);
+    lay_out(&window, scale, size);
+    main.invoke_open_icon_dialog(RAINY.into(), "Rainy 75".into());
+    render(&window, scale, size, &folder.join("main-icon-dialog-admin.png"));
 
     // No update banner: with it the hidden devices are below the window's edge
     let (main, window) = open(&rows);
@@ -406,6 +542,7 @@ pub fn main() {
             level: "18%".into(),
             percent: 18,
             critical: false,
+            ..Default::default()
         },
         AlertRow {
             glyph: "\u{E962}".into(),
@@ -413,6 +550,7 @@ pub fn main() {
             level: "9%".into(),
             percent: 9,
             critical: true,
+            ..Default::default()
         },
     ]))));
     alert.set_critical(true);
@@ -428,13 +566,26 @@ pub fn main() {
     let window = last();
     gui::setup_texts(&alert.global::<gui::T>());
     gui::set_theme(&alert, light);
-    alert.set_items(ModelRc::from(Rc::new(VecModel::from(vec![AlertRow {
-        glyph: "\u{E7F6}".into(),
-        name: "Razer Barracuda X".into(),
-        level: "18%".into(),
-        percent: 18,
-        critical: false,
-    }]))));
+    alert.set_items(ModelRc::from(Rc::new(VecModel::from(vec![
+        AlertRow {
+            glyph: "\u{E7F6}".into(),
+            name: "Razer Barracuda X".into(),
+            level: "18%".into(),
+            percent: 18,
+            critical: false,
+            ..Default::default()
+        },
+        // A device with a picture of the user's in place of its kind's glyph
+        AlertRow {
+            has_picture: true,
+            picture: icons::image(&hexa, icons::side(20.0, scale)),
+            name: "Rainy 75".into(),
+            level: "15%".into(),
+            percent: 15,
+            critical: false,
+            ..Default::default()
+        },
+    ]))));
     alert.set_snooze_text(tf("alert.snooze", &[&10]).into());
     // Closing on its own, 40% of its time gone
     alert.set_auto_close(true);
@@ -454,6 +605,7 @@ pub fn main() {
             level: "37%".into(),
             color: overlay_color(Tone::Good),
             power: false,
+            ..Default::default()
         },
         OverlayEntry {
             glyph: "\u{E962}".into(),
@@ -462,6 +614,7 @@ pub fn main() {
             level: "".into(),
             color: overlay_color(Tone::Charge),
             power: true,
+            ..Default::default()
         },
         OverlayEntry {
             glyph: "\u{E962}".into(),
@@ -470,6 +623,7 @@ pub fn main() {
             level: "82%".into(),
             color: overlay_color(Tone::Good),
             power: false,
+            ..Default::default()
         },
     ];
     let rows = |entries: Vec<OverlayEntry>, limit: f32| {
@@ -487,6 +641,23 @@ pub fn main() {
     render(&window, scale, (420.0, 44.0), &folder.join("overlay-charging.png"));
     let size = (overlay.get_content_width(), overlay.get_content_height());
     render(&window, scale, size, &folder.join("overlay-charging.png"));
+
+    // A device with a picture of the user's between two with their kinds' glyphs
+    let own = vec![
+        OverlayEntry { show_name: false, ..entries[0].clone() },
+        OverlayEntry {
+            has_picture: true,
+            picture: icons::image(&hexa, icons::side(17.0, scale)),
+            show_name: false,
+            level: "64%".into(),
+            ..entries[0].clone()
+        },
+        OverlayEntry { show_name: false, ..entries[2].clone() },
+    ];
+    overlay.set_rows(rows(own, batterytray::overlay::row_limit(1920.0)));
+    render(&window, scale, (420.0, 44.0), &folder.join("overlay-icon.png"));
+    let size = (overlay.get_content_width(), overlay.get_content_height());
+    render(&window, scale, size, &folder.join("overlay-icon.png"));
 
     // Many devices with their names, on a 1280 px wide screen: the list goes on in the next row
     let many: Vec<OverlayEntry> = (0..7)

@@ -33,6 +33,7 @@
 | **Jabra**：使用 Link 380 / 390 适配器的耳机，用数据线连接的 Evolve2 65 Flex 和 Evolve3 75；**Poly**：使用 BT600 适配器的 Voyager UC 耳机 | USB 适配器或数据线 | 支持 |
 | **Sony** INZONE H5、INZONE H9 II、INZONE Buds、PULSE 3D；**MCHOSE** X9、V9 Pro、V9 Pro 2；FIFINE HT6；VGN OMNISOUND；Lenovo Wireless VoIP | 接收器 | 支持 |
 | **ATK** N9 Pro、N9 Ultra | 2.4 GHz 接收器 `373B:11CB`、`373B:1204`，仅 Windows | 支持 |
+| **ATK** N9 V2 Pro、N9 V2 Ultimate、N9 V2 Ultra | 2.4 GHz 接收器 | 支持 |
 | 蓝牙耳机 | 蓝牙 | 见[蓝牙](#蓝牙apple手机及其他) |
 
 ## 鼠标
@@ -51,10 +52,10 @@
 | 其他基于 Rongyuan 平台的鼠标：**Attack Shark**、Akko、MonsGeek 等，88 种接收器型号 | 2.4 GHz 接收器 | 支持 |
 | **Attack Shark V3 Pro** | 2.4 GHz 接收器 `1D57:FA60`，充电底座 | ✅ 已测试 |
 | 其他使用 Xenta 接收器的鼠标：**Attack Shark** X11、X11 SE、X11 Pro、X3、X3 Max、X3 Pro、X1、X6 / R1、V3、V6、X8 Pro、X8 SE、X8 Plus、G3 Pro；**FURYCUBE** F1、F1 Pro、F3、G3、G9、G9 PRO、G11、G13S；**Delux** M600 Pro / M900 Pro / M900 Mini；**Inphic** IN6 / IN6 SE、IN9 / IN9 Ultra / In9 Pro、IN10 / IN10 MAX、INX；**MAMBASNAKE** M3；**IO** Nova SE | 2.4 GHz 接收器 `1D57:FA60` 或 `1D57:FA65`，或数据线 | 支持 |
-| **VXE / VGN** R1 PRO / PRO MAX、R1 SE / SE+、Dragonfly R1、Dragonfly F2 / F2 Ultra+ | 2.4 GHz 接收器或数据线 | 支持 |
+| **VXE / VGN** R1 PRO / PRO MAX、R1 SE / SE+、Dragonfly R1、Dragonfly F2 / F2 Ultra+、MAD R | 2.4 GHz 接收器或数据线 | 支持 |
 | **ATK A9 Ultra Max 2.0** | 2.4 GHz 接收器 `373B:11FE` | 支持 |
 | 使用其 1K、8K 和 NearLink 接收器的其他 **ATK** 鼠标（X1、A9、F1、U2 系列等）、ATK ZERO、VXE R1 NK | 2.4 GHz 接收器；X1 Pro Max、A9 Plus、A9 Ultimate、A9 Mini+、F1 Ultimate 2.0 也可用数据线 | 支持 |
-| 使用 CompX 协议的鼠标：**Lamzu** Atlantis / Thorn、**Scyrox** V8 / V8S / V6、**Pulsar** X2 V2 和 CrazyLight 8K 接收器、**G-Wolves** HTX Ultra 及其 8K 接收器、Kysona M600、Hitscan Hyperlight、Cougar Revenger Pro、Dareu A950 Wing / EM901X、HECATE G5M PRO、CHERRY XTRFY、GravaStar、Redragon M916 Pro / M991、ARDOR GAMING Phantom PRO V2、**Endgame Gear** XM2we / OP1we | 2.4 GHz 接收器或数据线 | 支持 |
+| 使用 CompX 协议的鼠标：**Lamzu** Atlantis / Thorn、**Scyrox** V8 / V8S / V6、**Pulsar** X2 V2 和 CrazyLight 8K 接收器、**G-Wolves** HTX Ultra 及其 8K 接收器、Kysona M600、Hitscan Hyperlight、Cougar Revenger Pro、Dareu A950 Wing / EM901X、HECATE G5M PRO、CHERRY XTRFY、GravaStar、Redragon M916 Pro / M991、ARDOR GAMING Phantom PRO V2、Red Square Kiro、**Endgame Gear** XM2we / OP1we | 2.4 GHz 接收器或数据线 | 支持 |
 | 使用 **Areson** 接收器 `25A7:FA7C`（Redragon M693、Fantech Helios Go XD5 以及其他以各自品牌出售的鼠标）和 `25A7:FA07` / `FA08`（Redragon M915RGB-WL、M913）的鼠标 | 2.4 GHz 接收器或数据线 | 支持 |
 | **Ardor Renegade** | 2.4 GHz 接收器 `25A7:FA4A` | ✅ 已测试 |
 | **AJAZZ T520 Max** | 2.4 GHz 接收器 `A8A5:2266` 或数据线 `A8A4:2266` | ✅ 已测试 |
@@ -125,7 +126,7 @@
 - **Razer BlackShark V3** 每五分钟询问一次：询问更频繁时，耳机会断开 2.4 GHz 连接。因此它的电量可能是几分钟前的。
 - **ASUS ROG Omni Receiver**：同一接收器上的鼠标和键盘会分别列出。
 - **ASTRO A50** 基座的开关必须拨到 PC，并且在 ASTRO Command Center 打开时无法读取。
-- **ATK N9** 耳机在 ATK HUB 打开时无法读取：两者不能同时使用接收器。
+- **ATK N9 Pro、N9 Ultra** 耳机（初代，不含 V2）在 ATK HUB 打开时无法读取：两者不能同时使用接收器。
 - **Sony PULSE 3D** 和 **Incott 鼠标**只在有变化时才报告，所以会在开机或移动后稍晚一点出现。
 - **通过经典蓝牙连接的 Xbox 手柄**会在手柄发送电池报告后出现。
 - **蓝牙设备**只在连接时列出：断开后 Windows 仍会保留一个过时的百分比。在 Windows 上，低功耗蓝牙设备的电量直接从设备上读取。在 Mac 上，蓝牙设备连接后且 macOS 已知道其电量时才会出现；macOS 自己不显示电量的低功耗蓝牙设备需要蓝牙权限。

@@ -1,0 +1,521 @@
+// What stands for a device, chosen by the user: the "Icon" block of the device menu (a kind's glyph, or a picture
+// of the user's own behind the paperclip), and the window a picture file is picked in. Rust keeps the choice
+// (settings.rs: a device's "Kind" and "Icon") and reads the pictures (icons.rs).
+
+import { Palette, T, Glyph, Btn, Picture } from "theme.slint";
+import { TipArea, TipButton, DashedFrame, Divider } from "controls.slint";
+
+// One cell of the "Icon" block: a kind's glyph, the device's own picture, or the paperclip. The chosen one has the
+// accent's frame and tint, so a picture keeps its colours under it. What a screen reader makes of it is said by the
+// two kinds of cell below.
+component IconCell inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> has-picture;
+    in property <image> picture;
+    // The tooltip, and what a screen reader says
+    in property <string> tip;
+    in property <string> label: root.tip;
+    in property <bool> chosen;
+    // The keyboard is on this one
+    in property <bool> focused;
+    // The paperclip: no choice by itself, it opens the window a picture is picked in
+    in property <bool> opens;
+    callback clicked();
+    width: 35px;
+    height: 32px;
+    border-radius: 4px;
+    border-width: root.chosen ? 2px : 0px;
+    border-color: Palette.accent;
+    background: root.chosen ? (touch.has-hover ? Palette.accent-tint-hover : Palette.accent-tint)
+        : touch.pressed ? Palette.control-pressed
+        : touch.has-hover ? Palette.control-hover : transparent;
+    if root.opens: DashedFrame {
+        ink: Palette.dash;
+        radius: 4px;
+    }
+    if !root.has-picture: Glyph {
+        text: root.glyph;
+        font-size: 16px;
+        color: root.opens && !touch.has-hover && !root.focused ? Palette.secondary : Palette.text;
+        horizontal-alignment: center;
+    }
+    if root.has-picture: Picture {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: 16px;
+        source: root.picture;
+    }
+    // Where the keyboard is: a frame of the text's colour a pixel off the cell, as Windows draws it
+    if root.focused: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: 7px;
+        border-width: 2px;
+        border-color: Palette.text;
+    }
+    touch := TipArea {
+        tip: root.tip;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One of the icons a device can have: "Icon, Keyboard, not chosen"
+component IconOption inherits IconCell {
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.chosen;
+    accessible-action-default => { root.clicked(); }
+}
+
+// The paperclip
+component IconOpener inherits IconCell {
+    opens: true;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+}
+
+// The device menu's "Icon" block: headset, mouse, keyboard, gamepad; after a line the device's own picture, when it
+// has one, and the paperclip that opens the window a picture is picked in. The arrow keys go along the row, Return or
+// the space bar picks. It only says what was picked.
+export component IconChoice inherits VerticalLayout {
+    // The kind the device is shown as and the one it says it is (reading::DeviceKind's numbers; the row offers the
+    // first four)
+    in property <int> kind;
+    in property <int> own-kind;
+    // A picture of the user's stands for the device
+    in property <bool> pictured;
+    // The device's own picture, shown or only kept, and its file's name
+    in property <bool> has-own-picture;
+    in property <image> own-picture;
+    in property <string> own-picture-name;
+    // Anything but the device's own kind stands for it: the way back is offered
+    in property <bool> custom;
+    out property <bool> focused: keys.has-focus;
+    callback kind-picked(kind: int);
+    callback picture-picked();
+    callback reset();
+    callback file-asked();
+    padding-right: 5px;
+    padding-bottom: 6px;
+    padding-left: 5px;
+
+    property <[string]> glyphs: ["\u{E7F6}", "\u{E962}", "\u{E765}", "\u{E7FC}"];
+    // The cells: the four kinds, the picture when there is one, the paperclip
+    property <int> cells: root.has-own-picture ? 6 : 5;
+    function activate(cell: int) {
+        if (cell < 4) {
+            root.kind-picked(cell);
+        } else if (cell == root.cells - 1) {
+            root.file-asked();
+        } else {
+            root.picture-picked();
+        }
+    }
+
+    HorizontalLayout {
+        height: 28px;
+        padding-left: 5px;
+        Text {
+            text: T.t("icon.header");
+            font-size: 12px;
+            font-weight: 600;
+            color: Palette.secondary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.custom: VerticalLayout {
+            alignment: center;
+            TipButton {
+                width: 24px;
+                height: 24px;
+                glyph: "\u{E7A7}";
+                glyph-size: 12px;
+                secondary: true;
+                tip: T.t("icon.reset") + ": " + T.t("kind." + root.own-kind).to-lowercase();
+                clicked => { root.reset(); }
+            }
+        }
+    }
+    keys := FocusScope {
+        // The cell the keyboard is on
+        property <int> at;
+        height: 32px;
+        focus-on-click: false;
+        accessible-role: none;
+        changed has-focus => {
+            if (self.has-focus) {
+                self.at = root.pictured ? 4 : root.kind < 4 ? root.kind : 0;
+            }
+        }
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) {
+                self.at = max(0, self.at - 1);
+                return accept;
+            }
+            if (e.text == Key.RightArrow) {
+                self.at = min(root.cells - 1, self.at + 1);
+                return accept;
+            }
+            if (e.text == Key.Return || e.text == " ") {
+                root.activate(self.at);
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 4px;
+            for glyph[i] in root.glyphs: IconOption {
+                glyph: glyph;
+                tip: T.t("kind." + i);
+                label: T.t("icon.header") + ", " + T.t("kind." + i);
+                chosen: !root.pictured && root.kind == i;
+                focused: keys.has-focus && keys.at == i;
+                clicked => { root.kind-picked(i); }
+            }
+            VerticalLayout {
+                alignment: center;
+                padding-left: 2px;
+                padding-right: 2px;
+                Rectangle {
+                    width: max(1, floor(1px / 1phx)) * 1phx;
+                    height: 20px;
+                    background: Palette.popup-stroke;
+                }
+            }
+            if root.has-own-picture: IconOption {
+                has-picture: true;
+                picture: root.own-picture;
+                tip: root.own-picture-name;
+                label: T.t("icon.own") + ": " + root.own-picture-name;
+                chosen: root.pictured;
+                focused: keys.has-focus && keys.at == 4;
+                clicked => { root.picture-picked(); }
+            }
+            IconOpener {
+                glyph: "\u{E723}";
+                tip: T.t("icon.file");
+                focused: keys.has-focus && keys.at == root.cells - 1;
+                clicked => { root.file-asked(); }
+            }
+        }
+    }
+}
+
+// How a level looks with the picture beside it in one of the places that show it
+component Preview inherits VerticalLayout {
+    in property <string> caption;
+    spacing: 6px;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 0px;
+    Rectangle {
+        height: 64px;
+        @children
+    }
+    Text {
+        text: root.caption;
+        font-size: 12px;
+        color: Palette.secondary;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+// The window a device's own icon is picked in, over the whole window until it is answered: a file is dropped on it
+// or picked in Windows' own dialog, and shown as it will look in the window, on the taskbar and in the overlay
+// before it is taken. Rust reads the file and says what it is; nothing is kept until "Done".
+export component IconDialog inherits Rectangle {
+    in property <string> device-name;
+    // A file was picked and is a picture: its name, its size as text, and the picture as large as each place shows it
+    in property <bool> chosen;
+    in property <string> file-name;
+    in property <string> file-size;
+    in property <image> big;
+    in property <image> on-card;
+    in property <image> on-taskbar;
+    in property <image> on-overlay;
+    // Why the last file wasn't taken
+    in property <string> error;
+    // A file is held over the window
+    in property <bool> hovering;
+    // Files can be dropped on the window (not on one that runs with admin rights: Windows keeps Explorer's away)
+    in property <bool> can-drop;
+    callback choose();
+    callback done();
+    callback cancel();
+    background: Palette.dialog-scrim;
+
+    // Nothing behind it can be clicked, and the wheel moves nothing there
+    TouchArea {
+        scroll-event => {
+            accept
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(400px, parent.width - 16px);
+        height: content.preferred-height;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Palette.stroke;
+        background: Palette.card;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: Palette.shadow;
+        accessible-role: groupbox;
+        accessible-label: T.t("icon.own") + ": " + root.device-name;
+        content := VerticalLayout {
+            padding: 1px;
+            VerticalLayout {
+                padding: 23px;
+                spacing: 16px;
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: T.t("icon.own");
+                        font-size: 20px;
+                        font-weight: 600;
+                        color: Palette.text;
+                    }
+                    Text {
+                        text: root.device-name;
+                        color: Palette.secondary;
+                        overflow: elide;
+                    }
+                }
+                if !root.chosen: Rectangle {
+                    height: 150px;
+                    border-radius: 8px;
+                    background: root.hovering ? Palette.accent-wash : transparent;
+                    DashedFrame {
+                        ink: root.hovering ? Palette.accent : Palette.dash;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        Glyph {
+                            text: "\u{E91B}";
+                            font-size: 32px;
+                            color: root.hovering ? Palette.accent : Palette.secondary;
+                            horizontal-alignment: center;
+                        }
+                        if root.can-drop || root.hovering: Text {
+                            text: T.t(root.hovering ? "icon.drop.now" : "icon.drop");
+                            color: Palette.text;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Btn {
+                                text: T.t("icon.choose");
+                                clicked => { root.choose(); }
+                            }
+                        }
+                    }
+                }
+                if root.chosen: HorizontalLayout {
+                    spacing: 12px;
+                    Rectangle {
+                        width: 48px;
+                        height: 48px;
+                        border-radius: 6px;
+                        background: Palette.window;
+                        Picture {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            size: 32px;
+                            source: root.big;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: root.file-name;
+                            font-weight: 600;
+                            color: Palette.text;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.file-size;
+                            font-size: 12px;
+                            color: Palette.secondary;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: Palette.stroke;
+                            background: other.pressed ? Palette.control-pressed
+                                : other.has-hover ? Palette.control-hover : Palette.control;
+                            accessible-role: button;
+                            accessible-label: T.t("icon.choose.other");
+                            accessible-action-default => { root.choose(); }
+                            Glyph {
+                                text: "\u{E838}";
+                                font-size: 16px;
+                                color: Palette.text;
+                                horizontal-alignment: center;
+                            }
+                            other := TipArea {
+                                tip: T.t("icon.choose.other");
+                                mouse-cursor: pointer;
+                                clicked => { root.choose(); }
+                            }
+                        }
+                    }
+                }
+                if root.chosen: HorizontalLayout {
+                    spacing: 8px;
+                    // On a card of the list
+                    Preview {
+                        caption: T.t("icon.preview.window");
+                        Rectangle {
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Palette.stroke;
+                            background: Palette.card;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Picture {
+                                        size: 20px;
+                                        source: root.on-card;
+                                    }
+                                }
+                                Text {
+                                    text: "64%";
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    color: Palette.good;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                    // On the taskbar strip, in the taskbar's colours of the window's theme
+                    Preview {
+                        caption: T.t("taskbar.header");
+                        Rectangle {
+                            border-radius: 8px;
+                            border-width: 1px;
+                            border-color: Palette.stroke;
+                            background: Palette.taskbar;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 5px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Picture {
+                                        size: 16px;
+                                        source: root.on-taskbar;
+                                    }
+                                }
+                                Text {
+                                    text: "64";
+                                    color: Palette.taskbar-text;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                    // In the overlay, which is dark over whatever is behind it
+                    Preview {
+                        caption: T.t("overlay.header");
+                        Rectangle {
+                            border-radius: 8px;
+                            background: @linear-gradient(180deg, #5FA8F5 0%, #BFE0FF 55%, #5C9A4F 55%, #3F7436 100%);
+                            Rectangle {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                width: pill.preferred-width;
+                                height: pill.preferred-height;
+                                border-radius: 8px;
+                                border-width: 1px;
+                                border-color: #3A3A3A;
+                                background: #202020E6;
+                                pill := HorizontalLayout {
+                                    padding-top: 6px;
+                                    padding-right: 10px;
+                                    padding-bottom: 6px;
+                                    padding-left: 10px;
+                                    spacing: 6px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Picture {
+                                            size: 17px;
+                                            source: root.on-overlay;
+                                        }
+                                    }
+                                    Text {
+                                        text: "64%";
+                                        font-size: 16px;
+                                        font-weight: 600;
+                                        color: #6CCB5F;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.error != "": Text {
+                    text: root.error;
+                    font-size: 12px;
+                    color: Palette.bad;
+                    wrap: word-wrap;
+                }
+            }
+            // The answers, on the window's colour under a line
+            Rectangle {
+                border-radius: 7px;
+                background: Palette.window;
+                // Square at the top, round where the dialog's own corners are
+                Rectangle {
+                    y: 0;
+                    height: 8px;
+                    background: Palette.window;
+                }
+                Divider {
+                    y: 0;
+                }
+                HorizontalLayout {
+                    padding: 23px;
+                    padding-top: 24px;
+                    spacing: 8px;
+                    Btn {
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        accent: true;
+                        enabled: root.chosen;
+                        text: T.t("icon.done");
+                        clicked => { root.done(); }
+                    }
+                    Btn {
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        horizontal-stretch: 1;
+                        text: T.t("admin.dialog.cancel");
+                        clicked => { root.cancel(); }
+                    }
+                }
+            }
+        }
+    }
+}

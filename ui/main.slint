@@ -1,12 +1,13 @@
 // The main window: the devices screen and the settings screen, stacked and hidden rather than destroyed, and
 // above them the layers of what can be open over everything: the lifted device of a drag, the device menu, a
-// dropdown list, the admin rights window, a tooltip. Every text and value comes from Rust; edits go back through the callbacks. The
+// dropdown list, the admin rights window, the window a device's own icon is picked in, a tooltip. Every text and value comes from Rust; edits go back through the callbacks. The
 // window's own state (the screen, what is open) is the UI's; Rust resets it through `reset-screen`.
 
 import { Palette, T, Card, Glyph, Btn } from "theme.slint";
 import { Tip, TipLayer, DropdownList, DropdownLayer } from "controls.slint";
 import { DeviceItem, DeviceUi, Drag, DeviceView, DevicesScreen, DeviceMenu } from "devices.slint";
 import { SettingsScreen, GeneralPage, RemindersPage, OverlayPage } from "settings.slint";
+import { IconDialog } from "icons.slint";
 import { WidgetsScreen } from "widgets.slint";
 
 export component MainWindow inherits Window {
@@ -92,6 +93,23 @@ export component MainWindow inherits Window {
     in-out property <bool> hidden-open: false;
     // The window that says what granting admin rights does, before Windows asks
     in-out property <bool> admin-dialog: false;
+    // The window a device's own icon is picked in: the device it is open for ("" when closed) and its name; then what
+    // Rust says of the file picked or dropped (a picture: its name, its size, and how it looks in each place; or why
+    // it isn't taken), whether a file is held over the window, and whether files can be dropped on it at all
+    in-out property <string> icon-dialog-id;
+    in-out property <string> icon-dialog-device;
+    in-out property <bool> icon-file-chosen;
+    in-out property <string> icon-file-name;
+    in-out property <string> icon-file-size;
+    in-out property <string> icon-file-error;
+    in-out property <bool> icon-drop-hover;
+    in property <image> icon-file-big;
+    in property <image> icon-file-card;
+    in property <image> icon-file-taskbar;
+    in property <image> icon-file-overlay;
+    in property <bool> icon-can-drop: true;
+    // How many of the screen's pixels one of the window's is (1.25 at 125%): the pictures are made for it
+    out property <float> pixel-ratio: 1px / 1phx;
     // What Rust reads
     out property <string> menu-id: DeviceUi.menu-id;
     out property <string> renaming-id: DeviceUi.renaming-id;
@@ -144,16 +162,31 @@ export component MainWindow inherits Window {
     callback device-low-changed(id: string, value: int);
     callback device-critical-changed(id: string, value: int);
     callback device-levels-reset(id: string);
+    // "Icon" in a device's menu: a kind (0 headset, 1 mouse, 2 keyboard, 3 gamepad), the device's own picture again,
+    // back to the device's own kind
+    callback device-kind-picked(id: string, kind: int);
+    callback device-picture-picked(id: string);
+    callback device-icon-reset(id: string);
+    // The icon window: a file is to be picked in Windows' dialog; the picture shown is taken for the device
+    callback icon-file-asked();
+    callback icon-file-accepted(id: string);
+    // The window is on a screen of another scale
+    callback pixel-ratio-changed();
 
-    // The functions Rust calls. None of the first six raises a callback, also not through a change handler, so Rust
+    // The functions Rust calls. None of the first seven raises a callback, also not through a change handler, so Rust
     // may call them while it holds the app's state: typed text is dropped, never applied.
 
-    // Closes or cancels the topmost thing, one per press: the admin rights window, tooltip, dropdown list, device menu,
-    // rename, drag, shortcut recording, a settings field being typed into, the settings screen. Returns whether there
-    // was something.
+    // Closes or cancels the topmost thing, one per press: the admin rights window, the icon window, tooltip, dropdown
+    // list, device menu, rename, drag, shortcut recording, a settings field being typed into, the settings screen.
+    // Returns whether there was something.
     public function escape() -> bool {
         if (root.admin-dialog) {
             root.admin-dialog = false;
+            return true;
+        }
+        if (root.icon-dialog-id != "") {
+            Tip.cancel();
+            root.close-icon-dialog();
             return true;
         }
         if (tips.showing) {
@@ -219,13 +252,14 @@ export component MainWindow inherits Window {
         reminders.reset-fields();
         root.hidden-open = false;
         root.admin-dialog = false;
+        root.icon-dialog-id = "";
         root.screen = settings ? 1 : 0;
         root.settings-tab = 0;
         keys.focus();
     }
     // The device menu closes, what its fields hold is dropped (its device is gone)
     public function close-menu() {
-        let had-focus = menu.field-focused;
+        let had-focus = menu.field-focused || menu.icons-focused;
         root.shut-menu(false);
         if (had-focus) {
             keys.focus();
@@ -236,6 +270,12 @@ export component MainWindow inherits Window {
     }
     public function cancel-drag() {
         Drag.cancel();
+    }
+    // The icon window closes: its picture was taken, or nothing is to change
+    public function close-icon-dialog() {
+        root.icon-dialog-id = "";
+        root.icon-drop-hover = false;
+        keys.focus();
     }
     // A shortcut was taken: the field gives up the focus, so its key caps show
     public function shortcut-recorded() {
@@ -262,6 +302,21 @@ export component MainWindow inherits Window {
         // The menu is one layer for every device: it opens with the values of this one, without animating to them
         DeviceUi.menu-instant = true;
         DeviceUi.menu-id = id;
+    }
+    // The window a picture is picked in for a device's icon, empty: what the paperclip of the device's menu opens
+    public function open-icon-dialog(id: string, name: string) {
+        Tip.cancel();
+        DropdownList.close();
+        root.end-rename(true);
+        root.shut-menu(true);
+        root.icon-file-chosen = false;
+        root.icon-file-name = "";
+        root.icon-file-size = "";
+        root.icon-file-error = "";
+        root.icon-drop-hover = false;
+        root.icon-dialog-device = name;
+        root.icon-dialog-id = id;
+        keys.focus();
     }
     // The device's name becomes a field; the field fills itself in and takes the focus when it appears
     public function start-rename(id: string) {
@@ -343,6 +398,9 @@ export component MainWindow inherits Window {
     }
     changed height => {
         root.close-popups();
+    }
+    changed pixel-ratio => {
+        root.pixel-ratio-changed();
     }
 
     // Around everything: tells the tooltips where the pointer is
@@ -535,6 +593,26 @@ export component MainWindow inherits Window {
                     keys.focus();
                     root.device-hidden-changed(id, true);
                 }
+                // An icon picked closes the menu, as a pin does: the card may move to its kind's place in the list
+                kind-picked(kind) => {
+                    let id = DeviceUi.menu-id;
+                    root.shut-menu(true);
+                    keys.focus();
+                    root.device-kind-picked(id, kind);
+                }
+                picture-picked => {
+                    let id = DeviceUi.menu-id;
+                    root.shut-menu(true);
+                    keys.focus();
+                    root.device-picture-picked(id);
+                }
+                icon-reset => {
+                    let id = DeviceUi.menu-id;
+                    root.shut-menu(true);
+                    keys.focus();
+                    root.device-icon-reset(id);
+                }
+                icon-file => { root.open-icon-dialog(DeviceUi.menu-id, DeviceUi.menu-device.name); }
                 // Turned off, the levels block closes: a level field that has the focus gives it up first, and
                 // applies what it holds as it does
                 alerts-toggled => {
@@ -627,6 +705,32 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+            // Over everything too: a picture for a device's icon is picked, the rest waits
+            if root.icon-dialog-id != "": IconDialog {
+                device-name: root.icon-dialog-device;
+                chosen: root.icon-file-chosen;
+                file-name: root.icon-file-name;
+                file-size: root.icon-file-size;
+                big: root.icon-file-big;
+                on-card: root.icon-file-card;
+                on-taskbar: root.icon-file-taskbar;
+                on-overlay: root.icon-file-overlay;
+                error: root.icon-file-error;
+                hovering: root.icon-drop-hover;
+                can-drop: root.icon-can-drop;
+                choose => {
+                    Tip.cancel();
+                    root.icon-file-asked();
+                }
+                done => {
+                    Tip.cancel();
+                    root.icon-file-accepted(root.icon-dialog-id);
+                }
+                cancel => {
+                    Tip.cancel();
+                    root.close-icon-dialog();
                 }
             }
             tips := TipLayer {

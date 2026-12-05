@@ -20,9 +20,11 @@
 //! vxe-battery-tray (PROTOCOL.md), redragon-mouse-linux (PROTOCOL.md), xm2we-linux (PROTOCOL.md), HaloBattery
 //! (providers/pulsar.py, compx.py, endgame_we.py, dareu.py), OpenLinkHub (the Corsair Sabre v2 Pro) and
 //! Wireless-Device-Battery-Monitor (docs/areson.md, src/drivers/kysona.cpp, dareu.cpp, and the readings owners posted
-//! in its issues). The Ardor Renegade on 25A7:FA4A answers in tens: its owner captured the exchange while Ardor's
-//! software showed 70% for a level byte of 07 (issue #18). Own implementation. Not yet verified on hardware by this
-//! project, which is why the first exchange goes to the log.
+//! in its issues; the VXE MAD R from its Rust rewrite, src/drivers/compx.rs, and from madr, madr-lib/src; the Red
+//! Square Kiro from the issues of that rewrite, 153 and 322, and of ZGMFX01A's program of the same name, 52). The
+//! Ardor Renegade on 25A7:FA4A answers in tens: its owner captured the exchange while Ardor's software showed 70%
+//! for a level byte of 07 (issue #18). Own implementation. Not yet verified on hardware by this project, which is
+//! why the first exchange goes to the log.
 
 use super::{
     contains_ignore_case, group_by, hex_trimmed as hex, no_link_reason, one_per_id, receiver_name, remaining_ms, secs,
@@ -128,12 +130,18 @@ static MODELS: &[((u16, u16), Model)] = &[
     // read here yet. The cable's ID isn't known
     ((0x3554, 0xFB49), compx("vgn:f2-ultra-plus", "VGN Dragonfly F2 Ultra+", R)),
     ((0x3554, 0xF503), compx("compx:f503", "VGN", R).by_product()),
+    // VXE MAD R: its "MAD 1K Dongle", its "MAD 8K DONGLE" and its cable "MAD R" are one mouse. The cable and the 1K
+    // dongle were read on a MAD R (Wireless-Device-Battery-Monitor), madr lists the cable with the 8K dongle. Asked
+    // for in issue #70, not read here yet. The key is the one the 8K dongle had when it was listed with ATK's
+    // receivers below, so its owners keep their settings
+    ((0x373B, 0x104D), compx("atk:1040", "VXE MAD R", R)),
+    ((0x373B, 0x1040), compx("atk:1040", "VXE MAD R", R)),
+    ((0x373B, 0x103F), compx("atk:1040", "VXE MAD R", C)),
     // ATK's own vendor ID. Its receivers serve the whole range, so the product string is all there is to go by
     ((0x373B, 0x101A), compx("atk:101a", "ATK", R).by_product()),
     ((0x373B, 0x101B), compx("atk:101b", "ATK", R).by_product()),
     ((0x373B, 0x10C9), compx("atk:10c9", "ATK", R).by_product()),
     ((0x373B, 0x1278), compx("atk:1278", "ATK", R).by_product()),
-    ((0x373B, 0x1040), compx("atk:1040", "ATK", R).by_product()),
     // "Wireless mouse 8k dongle-L": read with an A9 Ultimate behind it and with an F1 Ultimate 2.0
     ((0x373B, 0x11D9), compx("atk:11d9", "ATK", R).by_product()),
     ((0x373B, 0x11B6), compx("atk:a9-ultimate", "ATK A9 Ultimate", C)),
@@ -171,6 +179,12 @@ static MODELS: &[((u16, u16), Model)] = &[
     // "2.4G Wireless Receiver": its owner named an ARDOR GAMING Phantom PRO V2 behind it, with the collections of
     // the receivers above (Wireless-Device-Battery-Monitor, issue 185). Asked for in issue #61, not read here yet
     ((0x3554, 0xF52D), compx("compx:f52d", "", R).by_product()),
+    // "Red Square Kiro 1K Receiver": an owner had it read this way, receiver and cable, and saw the level the
+    // vendor's web driver showed (ZGMFX01A's Wireless-Device-Battery-Monitor, issue 52). Asked for in issue #73,
+    // not read here yet
+    ((0x3554, 0xFB5A), compx("redsquare:kiro", "Red Square Kiro", R)),
+    // The cable of the Kiro, and of other makers' mice (a Zaopin Z11, a "Nova Ergo Mouse"): see `ON_CABLE`
+    ((0x3554, 0xF511), compx("compx:f511", "", C).by_product()),
     ((0x3554, 0xF5DF), compx("cougar:revenger-pro", "Cougar Revenger Pro", R)),
     ((0x3554, 0xF5DC), compx("cougar:revenger-pro", "Cougar Revenger Pro", R)),
     ((0x3554, 0xF5DE), compx("cougar:revenger-pro", "Cougar Revenger Pro", C)),
@@ -215,6 +229,19 @@ fn model(vid: u16, pid: u16) -> Option<&'static Model> {
     MODELS.iter().find(|(k, _)| *k == (vid, pid)).map(|(_, m)| m)
 }
 
+/// Mice whose cable has the IDs of other mice too, and whose product string there says which one it is: the cable's
+/// IDs, the string and the key of the mouse's own receiver. So such a mouse stays one device when its cable goes in.
+static ON_CABLE: &[((u16, u16), &str, &str)] = &[((0x3554, 0xF511), "Red Square Kiro", "redsquare:kiro")];
+
+/// The key of a mouse's reading: its row's, or for a mouse of `ON_CABLE` its receiver's.
+fn reading_key(ids: (u16, u16), model: &Model, product: Option<&str>) -> &'static str {
+    let product = product.unwrap_or_default().trim();
+    ON_CABLE
+        .iter()
+        .find(|(cable, string, _)| *cable == ids && string.eq_ignore_ascii_case(product))
+        .map_or(model.key, |(_, _, key)| key)
+}
+
 /// What the mouse is called: its table name, or for IDs several models carry, what the product string says.
 fn name(model: &Model, product: Option<&str>) -> String {
     if !model.by_product {
@@ -222,8 +249,8 @@ fn name(model: &Model, product: Option<&str>) -> String {
     }
     match model.name {
         "" => receiver_name::mouse(product, None),
-        // A name of one word is a brand: "ATK mouse". A string without it ("8K dongle-L", "MAD 8K DONGLE", "3-mode
-        // mouse") says what the receiver is, not whose mouse it has
+        // A name of one word is a brand: "ATK mouse". A string without it ("8K dongle-L", "NK mouse NANO dongle",
+        // "3-mode mouse") says what the receiver is, not whose mouse it has
         brand if !brand.contains(' ') => {
             let fallback = tf("name.brandMouse", &[&brand]);
             if contains_ignore_case(&receiver_name::brand(product), brand) {
@@ -274,7 +301,7 @@ impl Provider for OemMouseProvider {
                 charging: battery.is_some_and(|b| b.charging),
                 detail: if battery.is_none() { Some(error.unwrap_or_else(|| t("d.asleep"))) } else { None },
                 ..DeviceReading::new(
-                    model.key,
+                    reading_key((vid, pid), model, product),
                     name(model, product),
                     DeviceKind::Mouse,
                     t(if model.wireless { "via.24" } else { "via.cable" }),
@@ -682,12 +709,74 @@ mod tests {
         // The strings these receivers and this cable were seen with
         assert_eq!(name(model(0x373B, 0x1278).unwrap(), Some("8K dongle-L")), "ATK mouse");
         assert_eq!(name(model(0x373B, 0x11D9).unwrap(), Some("Wireless mouse 8k dongle-L")), "ATK mouse");
-        assert_eq!(name(model(0x373B, 0x1040).unwrap(), Some("MAD 8K DONGLE")), "ATK mouse");
         assert_eq!(name(model(0x373B, 0x10C9).unwrap(), Some("NK mouse NANO dongle")), "ATK mouse");
         assert_eq!(name(model(0x3554, 0xF55E).unwrap(), Some("3-mode mouse")), "Redragon mouse");
         assert_eq!(name(model(0x3554, 0xF55D).unwrap(), Some("2.4G Wireless Receiver")), "Redragon mouse");
         // The Dragonfly R1's receivers are named after their radio
         assert_eq!(name(model(0x3554, 0xF505).unwrap(), Some("VXE NordicMouse 1K Dongle")), "VGN / VXE Dragonfly R1");
+    }
+
+    #[test]
+    fn the_mad_r_is_one_mouse_on_its_two_dongles_and_its_cable() {
+        let (dongle_1k, dongle_8k, cable) =
+            (model(0x373B, 0x104D).unwrap(), model(0x373B, 0x1040).unwrap(), model(0x373B, 0x103F).unwrap());
+        assert!(dongle_1k.wireless && dongle_8k.wireless && !cable.wireless);
+        assert_eq!((dongle_1k.key, cable.key), (dongle_8k.key, dongle_8k.key));
+        // The key the 8K dongle's owners have their settings under
+        assert_eq!(dongle_8k.key, "atk:1040");
+        assert_eq!(name(dongle_1k, Some("MAD 1K Dongle")), "VXE MAD R");
+        assert_eq!(name(dongle_8k, Some("MAD 8K DONGLE")), "VXE MAD R");
+        assert_eq!(name(cable, Some("MAD R")), "VXE MAD R");
+        // A dongle whose mouse is off, or on the cable, says so and gives no level: it is asked first
+        assert_eq!((dongle_1k.link, dongle_8k.link, cable.link), (Link::Ask, Link::Ask, Link::No));
+    }
+
+    #[test]
+    fn mad_r_captured_replies() {
+        // Recorded on a VXE MAD R on FF02:0002, over its cable 373B:103F (charging, 4218 mV) and its 1K dongle
+        // 373B:104D (4189 mV): Wireless-Device-Battery-Monitor, src/drivers/compx.rs
+        assert_eq!(parse(&h("08 04 00 00 00 02 5F 01 10 7A 00 00 00 00 00 00 5D"), 1), b(95, true));
+        assert_eq!(parse(&h("08 04 00 00 00 02 64 00 10 5D 00 00 00 00 00 00 76"), 1), b(100, false));
+        // The dongle about its mouse: there, and switched off or moved to the cable
+        assert_eq!(linked(&h("08 03 00 00 00 01 01 A5 7C 2D 00 00 00 00 00 00 FA")), Some(true));
+        assert_eq!(linked(&h("08 03 00 00 00 01 00 A5 7C 2D 00 00 00 00 00 00 FB")), Some(false));
+    }
+
+    #[test]
+    fn the_red_square_kiro_is_one_mouse_on_its_receiver_and_its_cable() {
+        let (receiver, cable) = (model(0x3554, 0xFB5A).unwrap(), model(0x3554, 0xF511).unwrap());
+        assert!(receiver.wireless && !cable.wireless);
+        assert_eq!((receiver.link, cable.link), (Link::Ask, Link::No));
+        // The strings the two have on their owner's PC (issue #73)
+        assert_eq!(name(receiver, Some("Red Square Kiro 1K Receiver")), "Red Square Kiro");
+        assert_eq!(name(cable, Some("Red Square Kiro")), "Red Square Kiro");
+        assert_eq!(reading_key((0x3554, 0xFB5A), receiver, Some("Red Square Kiro 1K Receiver")), "redsquare:kiro");
+        assert_eq!(reading_key((0x3554, 0xF511), cable, Some("Red Square Kiro")), "redsquare:kiro");
+        assert_eq!(reading_key((0x3554, 0xF511), cable, Some(" red square kiro ")), "redsquare:kiro");
+    }
+
+    #[test]
+    fn other_mice_on_the_kiros_cable_ids_are_mice_of_their_own() {
+        // A Zaopin Z11 and a "Nova Ergo Mouse" were seen with these IDs (hrtz issue 4, Wireless-Device-Battery-Monitor
+        // issue 2912)
+        let cable = model(0x3554, 0xF511).unwrap();
+        assert_eq!(reading_key((0x3554, 0xF511), cable, Some("2.4G Dual Mode Mouse")), "compx:f511");
+        assert_eq!(reading_key((0x3554, 0xF511), cable, None), "compx:f511");
+        assert_eq!(name(cable, Some("2.4G Dual Mode Mouse")), "Mouse");
+        assert_eq!(name(cable, Some("Nova Ergo Mouse")), "Nova Ergo");
+        // The string counts on that cable alone
+        let redragon = model(0x3554, 0xF55E).unwrap();
+        assert_eq!(reading_key((0x3554, 0xF55E), redragon, Some("Red Square Kiro")), "compx:f55e");
+    }
+
+    #[test]
+    fn a_mouse_known_by_its_string_on_a_shared_cable_is_its_receivers_mouse() {
+        for (ids, string, key) in ON_CABLE {
+            let cable = model(ids.0, ids.1).unwrap();
+            let receiver = MODELS.iter().map(|(_, m)| m).find(|m| m.key == *key && m.wireless).unwrap();
+            assert!(!cable.wireless && cable.by_product && cable.key != *key, "{string}");
+            assert_eq!(name(cable, Some(string)), name(receiver, None));
+        }
     }
 
     #[test]

@@ -140,7 +140,13 @@ mod tests {
                     charging,
                     ..DeviceReading::new(id, id, DeviceKind::Mouse, "")
                 };
-                DeviceRow { id: id.into(), current: Some(reading.clone()), last: Some(reading), name: id.into() }
+                DeviceRow {
+                    id: id.into(),
+                    current: Some(reading.clone()),
+                    last: Some(reading),
+                    name: id.into(),
+                    icon: Default::default(),
+                }
             })
             .collect()
     }

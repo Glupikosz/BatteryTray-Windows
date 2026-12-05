@@ -2,7 +2,7 @@
 name = "batterytray"
 # The release version: the updater (this one and the C# one before it) only installs an exe whose FileVersion
 # equals the release's. The C# app ended at 1.8.8; 1.99.x were this app's betas.
-version = "2.4.8"
+version = "2.4.9"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -68,6 +68,14 @@ windows = { version = "0.61", features = [
 # timeout, which its own get() has none of
 windows-future = "0.2"
 raw-window-handle = "0.6"
+# A device's own picture (src/icons.rs): the pictures made of pixels through `image`, SVG through `resvg`. Both are in
+# the exe anyway, Slint's winit backend brings them, and these are the versions it has: raised only together with
+# Slint, or the exe would carry each twice. The formats are all that `image` reads by itself: AVIF it reads only
+# through a library in C (dav1d), HEIC not at all, DDS not through its reader.
+image = { version = "0.25", default-features = false, features = [
+    "png", "jpeg", "ico", "bmp", "gif", "webp", "tiff", "tga", "qoi", "pnm", "hdr", "ff", "exr",
+] }
+resvg = { version = "0.49", default-features = false }
 
 slint = { version = "1", default-features = false, features = [
     "std",

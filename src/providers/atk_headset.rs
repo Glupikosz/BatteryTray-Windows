@@ -13,6 +13,7 @@
 //! own implementation. Not verified on hardware by this project, which is why the exchange goes to the log.
 //! Windows only: on macOS a write of a whole 64-byte frame makes the dongle stop answering until it is plugged in
 //! again (atk-n9-mac sends 63 bytes there), and nobody has tried that on an N9 Pro.
+//! The N9 V2 headsets have no such port: their dongles answer over HID, and their rows are in `headset.rs`.
 
 use super::{hex_trimmed as hex, secs, Provider};
 use crate::hid::{self, ffi};

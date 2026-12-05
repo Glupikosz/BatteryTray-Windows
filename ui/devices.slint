@@ -4,8 +4,9 @@
 // open menu, a name being typed, a drag in progress survive a refresh.
 
 import { ScrollView } from "std-widgets.slint";
-import { Palette, T, Glyph, Card, SectionHeader, Btn } from "theme.slint";
+import { Palette, T, Glyph, Card, SectionHeader, Btn, Picture } from "theme.slint";
 import { SwitchMark, TipButton, NumberField, Divider, Collapsible, Grip, DashedFrame, ConnectedDot, PinMark, HideGlyph } from "controls.slint";
+import { IconChoice } from "icons.slint";
 
 // One device as the window shows it, in any of the lists and in the device menu
 export struct DeviceItem {
@@ -14,6 +15,18 @@ export struct DeviceItem {
     // The user's name for it, else its own
     name: string,
     glyph: string,
+    // A picture of the user's in place of the glyph, as large as the list shows it: 20px on a card, 16px in a row
+    has-picture: bool,
+    picture: image,
+    // The device menu's "Icon": the kind the device is shown as and the one it says it is (reading::DeviceKind's
+    // numbers), its own picture at 16px with its file's name (shown, or only kept while a kind is picked over it),
+    // and whether anything but its own kind stands for it
+    kind: int,
+    own-kind: int,
+    has-own-picture: bool,
+    own-picture: image,
+    own-picture-name: string,
+    custom-icon: bool,
     subtitle: string,
     connected: bool,
     pinned: bool,
@@ -169,7 +182,7 @@ export component DeviceView inherits Rectangle {
                     Rectangle {
                         width: 38px;
                         height: root.as-row ? 20px : 24px;
-                        Glyph {
+                        if !root.item.has-picture: Glyph {
                             x: 1px;
                             y: 1px;
                             width: self.font-size;
@@ -177,6 +190,14 @@ export component DeviceView inherits Rectangle {
                             text: root.item.glyph;
                             font-size: root.as-row ? 18px : 22px;
                             color: root.item.connected ? Palette.text : Palette.offline;
+                        }
+                        // In its own colours; faint while the device is off, as its glyph is grey then
+                        if root.item.has-picture: Picture {
+                            x: 2px;
+                            y: 2px;
+                            size: root.as-row ? 16px : 20px;
+                            source: root.item.picture;
+                            opacity: root.item.connected ? 1 : 0.45;
                         }
                         if root.item.connected: ConnectedDot {
                             x: 16px;
@@ -499,7 +520,7 @@ component HiddenRowView inherits Rectangle {
             Rectangle {
                 width: 38px;
                 height: 20px;
-                Glyph {
+                if !root.item.has-picture: Glyph {
                     x: 1px;
                     y: 1px;
                     width: self.font-size;
@@ -507,6 +528,13 @@ component HiddenRowView inherits Rectangle {
                     text: root.item.glyph;
                     font-size: 18px;
                     color: Palette.offline;
+                }
+                if root.item.has-picture: Picture {
+                    x: 2px;
+                    y: 2px;
+                    size: 16px;
+                    source: root.item.picture;
+                    opacity: 0.45;
                 }
             }
         }
@@ -1027,11 +1055,19 @@ export component DeviceMenu inherits Rectangle {
     in property <int> general-critical;
     // A level field has the keyboard focus
     out property <bool> field-focused: low.has-focus || critical.has-focus;
+    // The row of icons has it
+    out property <bool> icons-focused: icons.focused;
     // A press outside the menu
     callback dismiss();
     callback rename();
     callback pin-toggled();
     callback hide();
+    // "Icon": one of the four kinds (reading::DeviceKind's numbers), the device's own picture again, back to the
+    // device's own kind, and the paperclip, which asks for a picture file
+    callback kind-picked(kind: int);
+    callback picture-picked();
+    callback icon-reset();
+    callback icon-file();
     callback alerts-toggled();
     callback low-changed(int);
     callback critical-changed(int);
@@ -1103,6 +1139,26 @@ export component DeviceMenu inherits Rectangle {
                 text: T.t("device.hide");
                 hide-glyph: true;
                 clicked => { root.hide(); }
+            }
+            VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                Divider {
+                    background: Palette.popup-stroke;
+                }
+            }
+            icons := IconChoice {
+                kind: root.device.kind;
+                own-kind: root.device.own-kind;
+                pictured: root.device.has-picture;
+                has-own-picture: root.device.has-own-picture;
+                own-picture: root.device.own-picture;
+                own-picture-name: root.device.own-picture-name;
+                custom: root.device.custom-icon;
+                kind-picked(kind) => { root.kind-picked(kind); }
+                picture-picked => { root.picture-picked(); }
+                reset => { root.icon-reset(); }
+                file-asked => { root.icon-file(); }
             }
             VerticalLayout {
                 padding-top: 4px;
