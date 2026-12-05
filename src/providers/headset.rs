@@ -4,9 +4,10 @@
 //! headsets by HyperHeadset (github.com/LennardKittner/HyperHeadset), for the Corsair ones by OpenLinkHub
 //! (github.com/jurkovic-nikola/OpenLinkHub), and for the SteelSeries Arctis Nova Elite, the Sony INZONE Buds and the
 //! MCHOSE, FIFINE and VGN headsets by HaloBattery (github.com/HeyOkay/HaloBattery) and Wireless-Device-Battery-Monitor
-//! (github.com/krisgfx9/Wireless-Device-Battery-Monitor, src/drivers); this is an independent implementation. Byte
-//! positions below are as hidapi returns them: for devices without report IDs Windows puts a 0x00 in front of every
-//! input report, which `Io::data` strips the same way hidapi does.
+//! (github.com/krisgfx9/Wireless-Device-Battery-Monitor, src/drivers), and for ATK's N9 V2 headsets by Voltide
+//! (github.com/sdparklab/Voltide, src/Providers/ATKN9V2UltimateProvider.cs); this is an independent implementation.
+//! Byte positions below are as hidapi returns them: for devices without report IDs Windows puts a 0x00 in front of
+//! every input report, which `Io::data` strips the same way hidapi does.
 //! Read-only status queries; not yet verified on hardware by this project, which is why the first exchange with
 //! each headset goes to the log.
 
@@ -440,6 +441,43 @@ pub static SPECS: &[Spec] = &[
         name: "FIFINE HT6",
         vid: 0x3142,
         pids: &[0x00C3],
+        page: 0xFF90,
+        usage: 0x0001,
+        interface: -1,
+        query: |io| status_5565(io, mhub_status),
+        ..Spec::HEADSET
+    },
+    // ATK's N9 V2 headsets on their dongles ("ATK N9V2 PRO dongle"): ATK HUB asks all three with this request, and
+    // the states are M HUB's. The dongle's other vendor collection, FF82:0001, has reports as long and refuses it.
+    // Read on an Ultimate's dongle (Voltide); a PRO was asked for in issue #73, none is read here yet. The first N9
+    // Pro and N9 Ultra are asked through a serial port: see `atk_headset.rs`
+    Spec {
+        key: "atk-n9-v2-ultimate",
+        name: "ATK N9 V2 Ultimate",
+        vid: 0x373B,
+        pids: &[0x1262],
+        page: 0xFF90,
+        usage: 0x0001,
+        interface: -1,
+        query: |io| status_5565(io, mhub_status),
+        ..Spec::HEADSET
+    },
+    Spec {
+        key: "atk-n9-v2-pro",
+        name: "ATK N9 V2 Pro",
+        vid: 0x373B,
+        pids: &[0x12D4],
+        page: 0xFF90,
+        usage: 0x0001,
+        interface: -1,
+        query: |io| status_5565(io, mhub_status),
+        ..Spec::HEADSET
+    },
+    Spec {
+        key: "atk-n9-v2-ultra",
+        name: "ATK N9 V2 Ultra",
+        vid: 0x373B,
+        pids: &[0x12D6],
         page: 0xFF90,
         usage: 0x0001,
         interface: -1,
@@ -1097,6 +1135,24 @@ mod tests {
         // Captured by HeadsetControl: 80%, on battery
         let r = [0x55, 0x65, 0x50, 0x02, 0x02, 0x00, 0x00, 0xFF];
         assert_eq!(parse_5565(&r, mhub_status), state(true, Some(80), false));
+    }
+
+    #[test]
+    fn atk_n9_v2_ultimate_reply_at_full_level() {
+        // Captured by Voltide on the Ultimate's dongle while ATK HUB showed 100%: on battery
+        let r = [0x55, 0x65, 0x64, 0x02, 0x02, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x01];
+        assert!(is_5565_reply(&r, mhub_status));
+        assert_eq!(parse_5565(&r, mhub_status), state(true, Some(100), false));
+    }
+
+    #[test]
+    fn the_atk_n9_v2_dongles_are_asked_on_ff90_alone() {
+        for (key, pid) in [("atk-n9-v2-ultimate", 0x1262), ("atk-n9-v2-pro", 0x12D4), ("atk-n9-v2-ultra", 0x12D6)] {
+            let spec = SPECS.iter().find(|s| s.key == key).unwrap();
+            assert_eq!((spec.vid, spec.pids, spec.cable_pids.len()), (0x373B, &[pid][..], 0), "{key}");
+            // Not the FF82:0001 twin, which refuses the request
+            assert_eq!((spec.page, spec.usage, spec.accept.is_none(), spec.shared), (0xFF90, 0x0001, true, false));
+        }
     }
 
     #[test]
