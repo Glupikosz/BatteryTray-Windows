@@ -135,7 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func snapshotChanged(_ snapshot: Snapshot?) {
         guard let snapshot else { return }
         applyTheme(snapshot.settings.theme)
-        statusItem?.update(snapshot.tray)
+        statusItem?.update(snapshot.tray, iconsTaken: snapshot.iconsTaken)
+        statusItem?.show(snapshot.settings.showInMenuBar)
         overlay.apply(snapshot)
         if snapshot.lang != language {
             language = snapshot.lang
@@ -175,10 +176,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                      systemSound: effect["system_sound"] as? Bool ?? false)
             case "sound":
                 Sounds.play(effect)
-            case "sound_refused":
-                // A file picked for a sound that the app can't take: an alert over the window it was picked in, with a
-                // short title and what to do under it. The app's icon and one "OK", as macOS gives an alert that
-                // only informs
+            case "sound_refused", "icon_refused":
+                // A file picked for a sound or a device's icon that the app can't take: an alert over the window it
+                // was picked in, with a short title and what to do under it. The app's icon and one "OK", as macOS
+                // gives an alert that only informs
                 let alert = NSAlert()
                 alert.messageText = effect["title"] as? String ?? ""
                 alert.informativeText = effect["text"] as? String ?? ""
@@ -206,6 +207,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             case "restart":
                 restart(background: effect["background"] as? Bool ?? true)
+            case "widget_pictures":
+                // Small copies of the users' pictures for the widgets, before they are drawn (macos/core/src/widget.rs)
+                for picture in effect["pictures"] as? [[String: Any]] ?? [] {
+                    if let from = picture["from"] as? String, let to = picture["to"] as? String {
+                        Pictures.writeThumbnail(from: from, to: to)
+                    }
+                }
             case "widget_reload":
                 // The desktop widgets read their devices afresh (macos/Widget)
                 WidgetCenter.shared.reloadAllTimelines()
@@ -220,6 +228,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sample = ReminderController(test: true)
         sample.show(effect)
         testReminder = sample
+    }
+
+    /// The device window while it is open: what a device's open panel is a sheet of.
+    var deviceWindow: NSWindow? {
+        mainWindow?.sheetParent
     }
 
     /// Opens the device window (or brings it to the front), with nothing left open in it from before.

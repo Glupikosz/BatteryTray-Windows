@@ -217,6 +217,10 @@ pub struct AppSettings {
     /// How many devices the menu bar item shows on macOS, and the taskbar strip on Windows (MENU_BAR_DEVICES); fewer
     /// when fewer are on the air.
     pub menu_bar_devices: i32,
+    /// macOS: the menu bar item is taken away ("Hide from Menu Bar" in its menu, "Show in menu bar" in the settings);
+    /// the app goes on working without it until the setting brings it back. Written only when hidden.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub menu_bar_hidden: bool,
     /// Windows: the devices' levels on the taskbar, left of the notification area (strip.rs). Off unless turned on:
     /// it is a window of the app's laid over the taskbar, which nobody should find there unasked.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -266,6 +270,7 @@ impl Default for AppSettings {
             overlay_corner: 1,
             overlay_show_names: false,
             menu_bar_devices: 3,
+            menu_bar_hidden: false,
             taskbar_strip: false,
             last_run_version: None,
             devices: BTreeMap::new(),
@@ -381,6 +386,7 @@ impl AppSettings {
                 "OverlayCorner" => set(&mut s.overlay_corner, int(v)),
                 "OverlayShowNames" => set(&mut s.overlay_show_names, v.as_bool()),
                 "MenuBarDevices" => set(&mut s.menu_bar_devices, int(v)),
+                "MenuBarHidden" => set(&mut s.menu_bar_hidden, v.as_bool()),
                 "TaskbarStrip" => set(&mut s.taskbar_strip, v.as_bool()),
                 "LastRunVersion" => match v {
                     Value::Null => true,
@@ -921,6 +927,18 @@ mod tests {
             assert!(clean);
             assert_eq!(s.menu_bar_devices, read);
         }
+    }
+
+    #[test]
+    fn the_menu_bar_item_is_shown_until_hidden() {
+        let s = AppSettings::default();
+        assert!(!s.menu_bar_hidden);
+        // Shown, it isn't written: the file of someone who never hid it stays as it was
+        assert!(!serde_json::to_string(&s).unwrap().contains("MenuBarHidden"));
+        let hidden = AppSettings { menu_bar_hidden: true, ..AppSettings::default() };
+        let value = serde_json::to_value(&hidden).unwrap();
+        assert_eq!(value["MenuBarHidden"], true);
+        assert_eq!(AppSettings::from_value(&value), (hidden, true));
     }
 
     #[test]

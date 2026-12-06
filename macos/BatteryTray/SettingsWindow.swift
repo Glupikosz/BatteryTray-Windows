@@ -316,11 +316,17 @@ struct GeneralSettings: View {
                     }
                 }
                 Section {
+                    // Off once "Hide from Menu Bar" took the item away; the app works on without it
+                    Toggle(isOn: Binding(get: { s.settings.showInMenuBar }, set: { model.set("show_in_menu_bar", $0) })) {
+                        Label(model.t("menubar.show"), systemImage: "eye")
+                    }
+                    // Nothing to show them in while the item is hidden
                     Picker(selection: Binding(get: { s.settings.menuBarDevices }, set: { model.set("menu_bar_devices", $0) })) {
                         ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
                     } label: {
                         Label(model.t("menubar.devices"), systemImage: "menubar.rectangle")
                     }
+                    .disabled(!s.settings.showInMenuBar)
                 } header: {
                     HStack(spacing: 8) {
                         Text(model.t("menubar.header"))
