@@ -14,6 +14,8 @@ struct Snapshot: Decodable, Equatable {
     var overlay: Overlay
     /// The sounds every sound's menu offers
     var sounds: [SoundOption]
+    /// Changes with every picture taken for a device: a file of a name used before may have new contents
+    var iconsTaken: Int
     var needsPermission: Bool
 }
 
@@ -38,7 +40,16 @@ struct Devices: Decodable, Equatable {
 struct Device: Decodable, Equatable, Identifiable {
     var id: String
     var name: String
+    /// The kind it is shown as: the one picked under "Icon" in its menu, else the one it says it is (`ownKind`)
     var kind: String
+    /// The user's picture that stands for it in place of the kind's symbol (a file of the Icons folder)
+    var picture: String?
+    /// For its menu's "Icon" row: the kind it says it is, its picture (shown, or kept while a kind is picked over it)
+    /// and that file's name, and whether anything but its own kind's symbol stands for it
+    var ownKind: String
+    var ownPicture: String?
+    var ownPictureName: String?
+    var customIcon: Bool
     var subtitle: String
     var connected: Bool
     var pinned: Bool
@@ -69,6 +80,8 @@ struct Tray: Decodable, Equatable {
 /// One device in the menu bar item (view.rs: BarSlot): its kind's symbol, then its level without "%".
 struct BarSlot: Decodable, Equatable {
     var kind: String
+    /// The user's picture in place of the kind's symbol
+    var picture: String?
     /// "37", "≈15", or empty when the device only says it is charging
     var level: String
     var tone: String
@@ -79,6 +92,7 @@ struct BarSlot: Decodable, Equatable {
 struct TrayItem: Decodable, Equatable {
     var name: String
     var kind: String
+    var picture: String?
     var level: String
     var tone: String
     var charging: Bool
@@ -105,6 +119,8 @@ struct Settings: Decodable, Equatable {
     var overlayNames: Bool
     /// How many devices the menu bar item shows at most, 1-5
     var menuBarDevices: Int
+    /// False once "Hide from Menu Bar" took the item away; the settings' switch brings it back
+    var showInMenuBar: Bool
     var language: String
     /// "light", "dark", or "auto" to follow the system's appearance
     var theme: String
@@ -112,8 +128,8 @@ struct Settings: Decodable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case low, critical, soundLow, soundCritical, soundCharged, soundNotes, notifyCharged, autoClose, autoCloseSeconds,
-             autoUpdate, overlayEnabled, overlayMode, overlayCorner, overlayNames, menuBarDevices, language, theme,
-             autostartBannerDismissed
+             autoUpdate, overlayEnabled, overlayMode, overlayCorner, overlayNames, menuBarDevices, showInMenuBar, language,
+             theme, autostartBannerDismissed
         case repeatMinutes = "repeat"
     }
 }
@@ -137,6 +153,7 @@ struct Overlay: Decodable, Equatable {
 
 struct OverlayEntry: Decodable, Equatable, Hashable {
     var kind: String
+    var picture: String?
     var name: String
     var showName: Bool
     var level: String

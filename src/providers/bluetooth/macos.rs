@@ -72,21 +72,56 @@ impl Shown {
 fn levels_shown(report: &Value, accessories: &[Accessory]) -> Vec<Shown> {
     let controllers = report.get("SPBluetoothDataType").and_then(Value::as_array).into_iter().flatten();
     let devices = controllers.flat_map(|c| c.get("device_connected").and_then(Value::as_array).into_iter().flatten());
-    let id = |device: &Value, key: &str| {
-        let text = device.get(key).and_then(Value::as_str)?;
-        u16::from_str_radix(text.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
-    };
     devices
         .filter_map(Value::as_object)
         .flat_map(|o| o.iter())
         .filter(|(name, device)| {
             Battery::of(device).level().or_else(|| Battery::among(accessories, name).0.level()).is_some()
         })
-        .map(|(name, device)| Shown {
-            ids: id(device, "device_vendorID").zip(id(device, "device_productID")),
-            name: name.clone(),
-        })
+        .map(|(name, device)| Shown { ids: ids_of(device), name: name.clone() })
         .collect()
+}
+
+/// The vendor and product IDs system_profiler reports for a device.
+fn ids_of(device: &Value) -> Option<(u16, u16)> {
+    let id = |key: &str| {
+        let text = device.get(key).and_then(Value::as_str)?;
+        u16::from_str_radix(text.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
+    };
+    id("device_vendorID").zip(id("device_productID"))
+}
+
+/// What tells a device from another of its name in one report: its serial number (AirPods and Beats have one there)
+/// and its IDs.
+#[derive(Debug)]
+struct Identity {
+    name: String,
+    serial: Option<String>,
+    ids: Option<(u16, u16)>,
+}
+
+impl Identity {
+    fn of(name: &str, device: &Value) -> Self {
+        let serial = device.get("device_serialNumber").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        Self { name: name.to_string(), serial: serial.map(str::to_string), ids: ids_of(device) }
+    }
+
+    /// One device listed twice, under two addresses: AirPods that were connecting have been seen as a second entry of
+    /// their name for a moment, with a level of its own, which then stayed in the list as a device that is off (issue
+    /// #75). Only when one of the two has a serial number that the other doesn't contradict: two devices of one name
+    /// without one (two mice of a model) are two devices.
+    fn same_device(&self, other: &Identity) -> bool {
+        let serials = match (&self.serial, &other.serial) {
+            (Some(mine), Some(theirs)) => mine.eq_ignore_ascii_case(theirs),
+            (None, None) => false,
+            _ => true,
+        };
+        let ids = match (self.ids, other.ids) {
+            (Some(mine), Some(theirs)) => mine == theirs,
+            _ => true,
+        };
+        self.name == other.name && serials && ids
+    }
 }
 
 /// What system_profiler reports, as JSON; None when it couldn't be run or said nothing in 20 seconds.
@@ -163,9 +198,14 @@ fn accessories() -> Vec<Accessory> {
     result
 }
 
-/// The connected devices that report a level, and the devices `seen` before that are no longer connected.
+/// The connected devices that report a level, and the devices `seen` before that are no longer connected. A device
+/// the report lists twice (`Identity::same_device`) is one: the entry with its serial number, its earbuds' levels or
+/// the address seen before is kept, and it isn't also listed as not connected; connected without its serial number,
+/// it takes the address of the entry that has it.
 pub fn readings(report: &Value, accessories: &[Accessory], seen: &HashSet<String>) -> Vec<DeviceReading> {
-    let mut result = Vec::new();
+    let mut result: Vec<DeviceReading> = Vec::new();
+    // Each connected reading's identity, and how good a record of the device its entry is
+    let mut connected_ones: Vec<(usize, Identity, (bool, bool, bool))> = Vec::new();
     let controllers = report.get("SPBluetoothDataType").and_then(Value::as_array).cloned().unwrap_or_default();
     for controller in &controllers {
         for (list, connected) in [("device_connected", true), ("device_not_connected", false)] {
@@ -184,21 +224,58 @@ pub fn readings(report: &Value, accessories: &[Accessory], seen: &HashSet<String
                 if connected && battery.level().is_none() {
                     continue; // nothing to show: a phone, a speaker without a level
                 }
-                if !connected && !seen.contains(&id) {
+                let identity = Identity::of(name, device);
+                let twin = connected_ones.iter().position(|(_, other, _)| other.same_device(&identity));
+                if !connected {
+                    match twin {
+                        // Connected under another address, without its serial number: the address of the pairing,
+                        // which has it, names the device, as it did before and will once the other is gone
+                        Some(i) if connected_ones[i].1.serial.is_none() && identity.serial.is_some() => {
+                            let (at, other, rank) = &mut connected_ones[i];
+                            log::write(&format!("bluetooth: {name} connected as {}, known as {id}", result[*at].id));
+                            result[*at].id = id;
+                            (*other, rank.0) = (identity, true);
+                        }
+                        Some(_) => {}
+                        None if seen.contains(&id) => {
+                            result.push(reading(id, name, device, Battery::default(), false, false))
+                        }
+                        None => {}
+                    }
                     continue;
                 }
-                let kind = kind_by_minor_type(device.get("device_minorType").and_then(Value::as_str), name);
-                result.push(DeviceReading {
-                    online: connected,
-                    level: battery.level().filter(|_| connected),
-                    detail: battery.detail().filter(|_| connected),
-                    charging,
-                    ..DeviceReading::new(id, name.clone(), kind, "Bluetooth")
-                });
+                let parts = battery.left.is_some() || battery.right.is_some() || battery.case.is_some();
+                let rank = (identity.serial.is_some(), parts, seen.contains(&id));
+                match twin {
+                    Some(i) => {
+                        let (at, other, other_rank) = &mut connected_ones[i];
+                        log::write(&format!("bluetooth: {name} listed twice, as {} and {id}", result[*at].id));
+                        if rank > *other_rank {
+                            result[*at] = reading(id, name, device, battery, charging, true);
+                            (*other, *other_rank) = (identity, rank);
+                        }
+                    }
+                    None => {
+                        connected_ones.push((result.len(), identity, rank));
+                        result.push(reading(id, name, device, battery, charging, true));
+                    }
+                }
             }
         }
     }
     result
+}
+
+/// A device of the report as a reading: connected with its levels, or not connected.
+fn reading(id: String, name: &str, device: &Value, battery: Battery, charging: bool, connected: bool) -> DeviceReading {
+    let kind = kind_by_minor_type(device.get("device_minorType").and_then(Value::as_str), name);
+    DeviceReading {
+        online: connected,
+        level: battery.level().filter(|_| connected),
+        detail: battery.detail().filter(|_| connected),
+        charging,
+        ..DeviceReading::new(id, name.to_string(), kind, "Bluetooth")
+    }
 }
 
 /// "AA:BB:CC:DD:EE:FF" (or with dashes) as a number.
@@ -394,6 +471,56 @@ mod tests {
         assert_eq!(battery, Battery { main: None, left: Some(80), right: Some(60), case: Some(30) });
         assert_eq!((battery.level(), charging), (Some(60), false), "the case charging isn't the earbuds charging");
         assert_eq!(Battery::among(&accessories, "Nothing"), (Battery::default(), false));
+    }
+
+    /// AirPods listed twice while they connect (issue #75): one device, under the address of the entry with its
+    /// serial number and the earbuds' levels, whichever comes first; not also as a device that is off.
+    #[test]
+    fn one_device_listed_twice_is_one() {
+        let pods = |address: &str, serial: Option<&str>, levels: &[(&str, &str)]| {
+            let mut device = serde_json::json!({ "device_address": address, "device_minorType": "Headphones",
+                "device_vendorID": "0x004C", "device_productID": "0x2014" });
+            if let Some(serial) = serial {
+                device["device_serialNumber"] = serial.into();
+            }
+            for (key, level) in levels {
+                device[*key] = (*level).into();
+            }
+            serde_json::json!({ "AirPods Pro": device })
+        };
+        let parts = [
+            ("device_batteryLevelLeft", "99%"),
+            ("device_batteryLevelRight", "100%"),
+            ("device_batteryLevelCase", "80%"),
+        ];
+        let real = pods("70:AE:D5:D9:FA:EC", Some("LC3FNLXP02"), &parts);
+        let ghost = pods("4A:11:22:33:44:55", None, &[("device_batteryLevelMain", "100%")]);
+        let report = |connected: Vec<Value>, not_connected: Vec<Value>| {
+            serde_json::json!({ "SPBluetoothDataType": [{
+                "device_connected": connected, "device_not_connected": not_connected }] })
+        };
+        let seen = HashSet::from(["bt:70AED5D9FAEC".to_string(), "bt:4A1122334455".to_string()]);
+        let shown = |report: &Value| -> Vec<(String, bool, Option<i32>)> {
+            readings(report, &[], &seen).into_iter().map(|r| (r.id, r.online, r.level)).collect()
+        };
+        let one = vec![("bt:70AED5D9FAEC".to_string(), true, Some(99))];
+        assert_eq!(shown(&report(vec![real.clone(), ghost.clone()], vec![])), one);
+        assert_eq!(shown(&report(vec![ghost.clone(), real.clone()], vec![])), one, "whichever comes first");
+        // Connected only under the other address, the pairing's entry not connected: one device, under its address
+        let alone = shown(&report(vec![ghost.clone()], vec![real.clone()]));
+        assert_eq!(alone, [("bt:70AED5D9FAEC".to_string(), true, Some(100))]);
+        // The same serial number twice: the entry with the earbuds' levels
+        let twin = pods("4A:11:22:33:44:55", Some("LC3FNLXP02"), &[("device_batteryLevelMain", "100%")]);
+        assert_eq!(shown(&report(vec![twin, real.clone()], vec![])), one);
+        // Two pairs of one name: two devices
+        let other = pods("70:AE:D5:00:00:01", Some("GWDJHHPV18JQ"), &parts);
+        assert_eq!(shown(&report(vec![real.clone(), other], vec![])).len(), 2);
+        // Two devices of one name without serial numbers, two mice of a model: two devices
+        let mouse = |address: &str| {
+            serde_json::json!({ "MX Master 3S": { "device_address": address, "device_minorType": "Mouse",
+                "device_batteryLevelMain": "70%" } })
+        };
+        assert_eq!(shown(&report(vec![mouse("D1:2C:26:00:00:01"), mouse("D1:2C:26:00:00:02")], vec![])).len(), 2);
     }
 
     /// The real thing, on this Mac.

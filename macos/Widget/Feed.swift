@@ -20,6 +20,8 @@ struct Feed: Decodable {
         var name: String
         /// "headset", "mouse", "keyboard", "gamepad", "phone", "tablet" or "other"
         var kind: String
+        /// The user's picture in place of the kind's symbol: a small copy the app made in `Feed.pictures`
+        var picture: String?
         var connected: Bool
         /// "37%", "≈15%" for an estimate, empty when the device only says it is charging, "—" without a level; for a
         /// device that is off its last level
@@ -93,9 +95,18 @@ struct Feed: Decodable {
     /// widget/devices.json in the app's folder, ~/Library/Application Support/BatteryTray: the sandbox gives the widget
     /// a home of its own and lets it read this one folder of the user's (Widget.entitlements).
     static var file: URL {
+        folder.appendingPathComponent("devices.json")
+    }
+
+    /// The small copies of the users' pictures, next to the file
+    static var pictures: URL {
+        folder.appendingPathComponent("pictures", isDirectory: true)
+    }
+
+    private static var folder: URL {
         let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
         return URL(fileURLWithPath: home, isDirectory: true)
-            .appendingPathComponent("Library/Application Support/BatteryTray/widget/devices.json")
+            .appendingPathComponent("Library/Application Support/BatteryTray/widget", isDirectory: true)
     }
 }
 
@@ -152,6 +163,7 @@ extension Feed.Device {
         self.detail = detail
         self.seen = seen
         self.seenDate = nil
+        self.picture = nil
     }
 }
 

@@ -5,6 +5,7 @@
 
 mod app;
 mod demo;
+mod icons;
 mod keys;
 mod widget;
 
@@ -157,6 +158,7 @@ fn call(command: &Value) -> Value {
                 "menu_bar_devices" => {
                     app.edit(|s| s.menu_bar_devices = n.clamp(MENU_BAR_DEVICES.0, MENU_BAR_DEVICES.1))
                 }
+                "show_in_menu_bar" => app.edit(|s| s.menu_bar_hidden = !on),
                 other => return json!({ "error": format!("no setting {other}") }),
             }
         }
@@ -179,6 +181,11 @@ fn call(command: &Value) -> Value {
         "device_low" => app.edit(|s| s.set_device_low(id, int_of(command, "value"))),
         "device_critical" => app.edit(|s| s.set_device_critical(id, int_of(command, "value"))),
         "device_levels_reset" => app.edit(|s| s.reset_device_levels(id)),
+        // "Icon" in a device's menu: a kind, the device's own picture again, back to automatic, a file picked for it
+        "icon_kind" => app.pick_device_kind(id, str_of(command, "kind")),
+        "icon_picture" => app.pick_device_picture(id),
+        "icon_reset" => app.reset_device_icon(id),
+        "icon_add" => app.add_device_icon(id, str_of(command, "path")),
         "autostart" => app.set_autostart(bool_of(command, "on")),
         "dismiss_autostart_banner" => app.edit(|s| s.autostart_banner_dismissed = true),
         "check_shortcut" => {
@@ -345,6 +352,53 @@ mod tests {
         assert!(run(json!({ "cmd": "set_sound", "event": "bell", "value": "none" }))["error"].is_string());
         let refused = run(json!({ "cmd": "add_sound", "event": "low", "path": "/nowhere/notes.txt" }));
         assert_eq!(refused["effects"][0]["type"], "sound_refused");
+
+        // Icons: the MX Keys says it is a keyboard; a mouse picked for it, then a picture from a file, copied into the
+        // demo's Icons folder, then back to automatic, which drops the copy
+        let mx = |snapshot: &Value| -> Value {
+            snapshot["devices"]["offline"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|d| d["id"] == demo::MX_KEYS)
+                .cloned()
+                .unwrap()
+        };
+        let keys = mx(&run(json!({ "cmd": "snapshot" })));
+        assert_eq!((keys["kind"].clone(), keys["own_kind"].clone()), (json!("keyboard"), json!("keyboard")));
+        assert_eq!((keys["picture"].clone(), keys["custom_icon"].clone()), (Value::Null, json!(false)));
+        run(json!({ "cmd": "icon_kind", "id": demo::MX_KEYS, "kind": "mouse" }));
+        let keys = mx(&run(json!({ "cmd": "snapshot" })));
+        assert_eq!((keys["kind"].clone(), keys["custom_icon"].clone()), (json!("mouse"), json!(true)));
+        let source = std::env::temp_dir().join(format!("bt-icon-test-{}", std::process::id()));
+        std::fs::create_dir_all(&source).unwrap();
+        let file = source.join("hexa.png");
+        std::fs::write(&file, b"png").unwrap();
+        run(json!({ "cmd": "icon_add", "id": demo::MX_KEYS, "path": file.display().to_string() }));
+        let copy = demo::folder().join("Icons").join("hexa.png");
+        let keys = mx(&run(json!({ "cmd": "snapshot" })));
+        assert_eq!(keys["picture"].as_str(), copy.to_str());
+        assert_eq!(keys["own_picture"].as_str(), copy.to_str());
+        assert_eq!(keys["kind"], "keyboard", "a picture gives up the kind picked by hand");
+        // A kind over the picture keeps it in the row; the picture again; back to automatic
+        run(json!({ "cmd": "icon_kind", "id": demo::MX_KEYS, "kind": "gamepad" }));
+        let keys = mx(&run(json!({ "cmd": "snapshot" })));
+        assert_eq!((keys["picture"].clone(), keys["own_picture"].as_str()), (Value::Null, copy.to_str()));
+        run(json!({ "cmd": "icon_picture", "id": demo::MX_KEYS }));
+        assert_eq!(mx(&run(json!({ "cmd": "snapshot" })))["picture"].as_str(), copy.to_str());
+        run(json!({ "cmd": "icon_reset", "id": demo::MX_KEYS }));
+        let keys = mx(&run(json!({ "cmd": "snapshot" })));
+        assert_eq!((keys["picture"].clone(), keys["custom_icon"].clone()), (Value::Null, json!(false)));
+        assert!(!copy.exists(), "no device has it any more");
+        let refused = run(json!({ "cmd": "icon_add", "id": demo::MX_KEYS, "path": "/nowhere/notes.txt" }));
+        assert_eq!(refused["effects"][0]["type"], "icon_refused");
+        let _ = std::fs::remove_dir_all(&source);
+
+        // The menu bar item: shown until hidden from its menu, back from the settings
+        assert_eq!(run(json!({ "cmd": "snapshot" }))["settings"]["show_in_menu_bar"], true);
+        run(json!({ "cmd": "set", "key": "show_in_menu_bar", "value": false }));
+        assert_eq!(run(json!({ "cmd": "snapshot" }))["settings"]["show_in_menu_bar"], false);
+        run(json!({ "cmd": "set", "key": "show_in_menu_bar", "value": true }));
 
         // Shortcuts: ⌘C is the system's, ⇧⌘B is free
         let copy = run(json!({ "cmd": "check_shortcut", "mac_key": 0x08, "command": true }));
