@@ -60,6 +60,7 @@ Contents: [Headsets](#headsets) · [Mice](#mice) · [Keyboards](#keyboards) · [
 | **Ardor Renegade** | 2.4 GHz receiver `25A7:FA4A` | ✅ Tested |
 | **AJAZZ T520 Max** | 2.4 GHz receiver `A8A5:2266` or cable `A8A4:2266` | ✅ Tested |
 | Mice on the receiver `A8A5:2255`: **AJAZZ** AJ139 V2 MC, K-Snake X11, Noir M2-NEX, MCHOSE G7 Pro; **MCHOSE G3 V2** (`3837:4245`) | 2.4 GHz receiver or cable | Supported |
+| **AJAZZ** mice of the AHUB web driver: AJ200 / AJ200P NL AI (MC, Pro+, Ultra, Ultra+, S Ultra, Master), AJ139 V4, AJ139P V3, AJ159 V2 / V3, AJ159S V3, T520 and T520 AI Ultra; BOW MB163P | 2.4 GHz receiver (`363C:ED00` and others) or cable | Supported |
 | **Glorious** Model O / O- / D / D- Wireless, Model O PRO, Series One PRO, Model O 2 PRO / D 2 PRO (and the 4K/8KHz Editions), Series 2 PRO | 2.4 GHz receiver or cable | Supported |
 | **LAMZU** mice of the Aurora generation: Maya X, Maya, Inca, Tachi, Paro, Thorn, Atlantis OG Champion, Atlantis Mini, Orcus and others | 2.4 GHz receiver (1K, 8K) or cable | Supported |
 | **WLmouse** Beast X (Pro, Mini, Max, V2), Beast G, Beast Miao, Huan, Strider, Ying, Sword X; **G-Wolves** Fenrir, HTX, HTS, HSK, HTR, HT-S2 series; Arbiter Studio Akitsu; Attack Shark R5 Ultra / R6 / R8; CRDRAKO KO-ONE; LunaFury LUNA33 / TYPE33 | 2.4 GHz receiver or cable | Supported |
