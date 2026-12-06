@@ -68,7 +68,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// levels the strip looked small beside the tray.
 const HEIGHT: f32 = 40.0;
 const INSET: f32 = 4.0;
-const LOWEST: f32 = 24.0;
+/// The lowest strip: the tallest thing on it, a glyph's square, with a pixel clear above and below. Windows 10's
+/// taskbar with small buttons is 30 px high and leaves 22 inside the insets: the strip is that high there, everything
+/// on it at its usual size (#84; it was hidden below 24). Only a taskbar too low for the glyphs has none.
+const LOWEST: f32 = GLYPH + 2.0;
 const RADIUS: f32 = 4.0;
 const PAD: f32 = 9.0;
 const GLYPH: f32 = 18.0;
@@ -181,7 +184,8 @@ impl Bar {
         self.tray.left + self.tray.right >= self.bar.left + self.bar.right
     }
 
-    /// The strip's height: a taskbar item's, 0 on a taskbar too low for one (the small one of a tablet).
+    /// The strip's height: a taskbar item's, what the insets leave of a lower taskbar (Windows 10's with small buttons),
+    /// 0 on a taskbar too low for the glyphs (the small one of a tablet).
     pub fn height(&self) -> i32 {
         let free = self.bar.bottom - self.bar.top - 2 * self.px(INSET);
         if free < self.px(LOWEST) {
@@ -1509,6 +1513,23 @@ mod tests {
         assert_eq!(ten.height(), 32);
     }
 
+    /// Windows 10 with "Use small taskbar buttons" (#84): a 30 px taskbar at 100%, which leaves 22 px inside the
+    /// insets, below the 24 the strip used to want: there was none at any scale.
+    #[test]
+    fn windows_10s_taskbar_with_small_buttons_has_the_strip() {
+        // The scale, the taskbar's height and the strip's
+        let cases = [(1.0f32, 30, 22), (1.25, 38, 28), (1.5, 45, 33), (1.75, 53, 39), (2.0, 60, 44)];
+        for (scale, taskbar, strip) in cases {
+            let top = 1080 - taskbar;
+            let small = Bar { bar: rect(0, top, 1920, 1080), tray: rect(1700, top, 1920, 1080), scale };
+            assert_eq!(small.height(), strip, "at {scale}");
+            // A glyph fits with a pixel clear above and below
+            assert!(strip >= (GLYPH * scale).round() as i32 + 2, "at {scale}");
+            // In the middle of the taskbar's height, the insets above and below
+            assert_eq!(small.origin(100, strip).1, top + small.px(INSET), "at {scale}");
+        }
+    }
+
     #[test]
     fn the_strip_gives_way_to_the_apps_buttons() {
         let bar = bottom();
@@ -1710,12 +1731,17 @@ mod tests {
             slot("\u{E962}", "100", Tone::Good, false),
             slot("\u{E7FC}", "", Tone::Charge, true),
         ];
-        for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
+        // On an item's height, and on the low strip of Windows 10's taskbar with small buttons, 30 px at 100% (#84)
+        let heights = |scale: f32| {
+            let small = (30.0 * scale).round() as i32;
+            let bar = Bar { bar: rect(0, 0, 1920, small), tray: rect(1700, 0, 1920, small), scale };
+            [(HEIGHT * scale).round() as i32, bar.height()].map(|h| (scale, h))
+        };
+        for (scale, h) in [1.0f32, 1.25, 1.5, 1.75, 2.0].into_iter().flat_map(heights) {
             unsafe {
                 let fonts = Fonts::new((96.0 * scale).round() as u32);
                 let paint = Paint::of(false, None);
                 let (pieces, w) = measured(&slots, scale, &paint, &fonts);
-                let h = (HEIGHT * scale).round() as i32;
                 let frame = Frame { x: 0, y: 0, w, h, scale, pieces: pieces.clone(), look: Look::Rest, paint };
                 let mut drawn = draw(&frame, &fonts).expect("a picture");
                 let bits = drawn.pixels();
@@ -1739,6 +1765,8 @@ mod tests {
                     // Twice the middle of its rows against twice the strip's: half a pixel apart at most
                     let off = first + last + 1 - h;
                     assert!((-1..=0).contains(&off), "{:?} at {scale}: rows {first}..={last} of {h}", p.mark);
+                    // Whole, with a row clear above and below: nothing of it cut off on the low strip
+                    assert!(*first >= 1 && *last <= h - 2, "{:?} at {scale}: rows {first}..={last} of {h}", p.mark);
                     // A glyph's ink starts and ends where the piece says, with nothing of its square around it
                     if matches!(p.mark, Mark::Text(Face::Glyph, _)) {
                         let columns: Vec<i32> =

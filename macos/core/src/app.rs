@@ -3,6 +3,7 @@
 //! what comes back: it shows, plays and opens; the decisions are made here.
 
 use crate::demo;
+use crate::icons;
 use crate::keys;
 use crate::widget::WidgetFeed;
 use batterytray::autostart;
@@ -21,7 +22,7 @@ use batterytray::updater::{ReleaseInfo, Version};
 use batterytray::view::{self, DeviceView};
 use batterytray::{feedback, sys};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
@@ -72,6 +73,11 @@ impl Provider for ExternalProvider {
 pub struct MacApp {
     pub settings: AppSettings,
     settings_path: PathBuf,
+    /// The user's pictures for devices: `Icons` in the app's folder (the demo's for the demo)
+    icons: PathBuf,
+    /// Counts the pictures taken: a file of the same name as before has new contents, which the Swift app draws
+    /// afresh once this changes
+    icons_taken: u64,
     state: Arc<StateStore>,
     monitor: Option<Monitor>,
     external: External,
@@ -138,6 +144,8 @@ impl MacApp {
         let app = Self {
             settings,
             settings_path,
+            icons: icons::folder(&folder),
+            icons_taken: 0,
             state,
             monitor: Some(monitor),
             external,
@@ -318,6 +326,75 @@ impl MacApp {
         }
     }
 
+    /// A kind picked under "Icon" in a device's menu ("headset", "mouse", "keyboard", "gamepad").
+    pub fn pick_device_kind(&mut self, id: &str, kind: &str) -> Effects {
+        let Some(kind) = DeviceKind::from_picked_name(kind) else { return Vec::new() };
+        let Some(own) = self.rows().iter().find(|r| r.id == id).map(|r| r.own_kind()) else { return Vec::new() };
+        if self.settings.pick_kind(id, kind, own) {
+            self.settings_changed()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The device's own picture, picked again in its menu after a kind was picked over it.
+    pub fn pick_device_picture(&mut self, id: &str) -> Effects {
+        if self.settings.pick_picture(id) {
+            self.settings_changed()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The arrow next to "Icon" in a device's menu: its own kind's symbol again, its picture given up.
+    pub fn reset_device_icon(&mut self, id: &str) -> Effects {
+        let (changed, picture) = self.settings.reset_icon(id);
+        self.drop_unused_icon(picture);
+        if changed {
+            self.settings_changed()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A file picked in the open panel for a device: copied into the Icons folder, it stands for the device from now
+    /// on, everywhere, in place of the picture it had. One the app can't take leaves the device as it was, and the
+    /// app says so. The panel has opened it as a picture already.
+    pub fn add_device_icon(&mut self, id: &str, file: &str) -> Effects {
+        match icons::import_into(Path::new(file), &self.icons) {
+            Ok(name) => {
+                log::write(&format!("icon {name} for a device"));
+                let before = self.settings.set_picture(id, &name);
+                self.drop_unused_icon(before);
+                self.icons_taken += 1;
+                // Also when the settings name the same file as before: what is in it may be new
+                self.settings_changed()
+            }
+            Err(e) => {
+                log::write(&format!("icon file not taken: {e:?}"));
+                let key = match e {
+                    icons::Error::NotPicture => "icon.error.kind",
+                    icons::Error::TooBig => "icon.error.big",
+                    icons::Error::Io(_) => "icon.error.read",
+                };
+                vec![json!({ "type": "icon_refused", "title": t(key), "text": t("icon.error.text") })]
+            }
+        }
+    }
+
+    /// A picture a device had until now: its copy goes from the Icons folder unless a device still has it.
+    fn drop_unused_icon(&self, picture: Option<String>) {
+        if let Some(name) = picture.filter(|name| !self.settings.picture_in_use(name)) {
+            icons::remove(&self.icons, &name);
+        }
+    }
+
+    /// The file of a picture of the Icons folder, as the Swift app draws it; null when the folder has no such file (the
+    /// kind's symbol then stands for the device).
+    fn picture(&self, name: Option<&str>) -> Value {
+        icons::existing(&self.icons, name).map_or(Value::Null, |path| Value::from(path.display().to_string()))
+    }
+
     /// The reminder: opened, changed or closed as the devices and the user's answers have it; a sound when something
     /// new is due.
     pub fn evaluate_alerts(&mut self) -> Effects {
@@ -331,7 +408,7 @@ impl MacApp {
         let shown = self.alert.as_deref().unwrap_or_default();
         let fresh =
             self.alert.is_none() || due.iter().any(|d| !shown.iter().any(|s| s.id == d.id && s.critical == d.critical));
-        let mut effects = vec![alert(&due, &self.settings, false)];
+        let mut effects = vec![alert(&due, &self.settings, &self.icons, false)];
         if fresh {
             let names = due.iter().map(|d| format!("{} {}%", d.name, d.level)).collect::<Vec<_>>().join(", ");
             log::write(&format!("alert: {names}"));
@@ -382,7 +459,7 @@ impl MacApp {
                 id: r.id.clone(),
                 name: r.name.clone(),
                 kind: r.kind(),
-                picture: None,
+                picture: r.icon.picture.clone(),
                 level: (if i == 0 { self.settings.low_for(&r.id) - 2 } else { self.settings.critical_for(&r.id) - 1 })
                     .max(0),
                 critical: i > 0,
@@ -398,7 +475,7 @@ impl MacApp {
                 critical: false,
             });
         }
-        let mut effects = vec![alert(&sample, &self.settings, true)];
+        let mut effects = vec![alert(&sample, &self.settings, &self.icons, true)];
         let critical = sample.iter().any(|s| s.critical);
         effects.extend(self.sound_effect(if critical { sounds::Event::Critical } else { sounds::Event::Low }));
         effects
@@ -444,7 +521,7 @@ impl MacApp {
         let mut effects = self.settings_changed();
         // The reminder's texts are in the language too
         if let Some(due) = &self.alert {
-            effects.push(alert(due, &self.settings, false));
+            effects.push(alert(due, &self.settings, &self.icons, false));
         }
         self.refresh_now(); // the devices' details come from the providers
         effects
@@ -543,13 +620,13 @@ impl MacApp {
             return Vec::new();
         }
         let view = view::widget_view(&self.rows(), &self.settings);
-        self.widget.update(&view, true, Instant::now())
+        self.widget.update(&view, &self.icons, true, Instant::now())
     }
 
     /// The app quits: the widgets say it is closed instead of levels that would grow old.
     pub fn widget_closed(&mut self) -> Effects {
         let view = view::widget_view(&self.rows(), &self.settings);
-        self.widget.update(&view, false, Instant::now())
+        self.widget.update(&view, &self.icons, false, Instant::now())
     }
 
     pub fn tear_down(&mut self) {
@@ -570,7 +647,7 @@ impl MacApp {
     pub fn snapshot(&self) -> Value {
         let rows = self.rows();
         let s = &self.settings;
-        let lists = view::device_lists(&rows, s, chrono::Local::now()).map(|d| device(&d));
+        let lists = view::device_lists(&rows, s, chrono::Local::now()).map(|d| self.device(&d));
         let tray = view::tray_view(&rows, s);
         let menu: Vec<Value> = rows::list_order(&rows, s)
             .into_iter()
@@ -585,6 +662,7 @@ impl MacApp {
                 Some(json!({
                     "name": r.name,
                     "kind": kind(r.kind()),
+                    "picture": self.picture(r.picture()),
                     "level": level,
                     "tone": view::level_tone(c.level, c.charging, true, &r.id, s).name(),
                     "charging": c.charging,
@@ -596,15 +674,20 @@ impl MacApp {
             .into_iter()
             .map(|e| {
                 json!({
-                    "kind": kind(e.kind), "name": e.name, "show_name": e.show_name, "level": e.level,
-                    "tone": e.tone.name(), "power": e.power,
+                    "kind": kind(e.kind), "picture": self.picture(e.picture.as_deref()), "name": e.name,
+                    "show_name": e.show_name, "level": e.level, "tone": e.tone.name(), "power": e.power,
                 })
             })
             .collect();
         let bar: Vec<Value> = tray
             .bar
             .iter()
-            .map(|b| json!({ "kind": kind(b.kind), "level": b.level, "tone": b.tone.name(), "power": b.power }))
+            .map(|b| {
+                json!({
+                    "kind": kind(b.kind), "picture": self.picture(b.picture.as_deref()), "level": b.level,
+                    "tone": b.tone.name(), "power": b.power,
+                })
+            })
             .collect();
         let needs = t("d.needsAdmin");
         let needs_permission = !hid::input_monitoring_allowed()
@@ -652,7 +735,7 @@ impl MacApp {
                 "auto_close_seconds": s.auto_close_seconds, "auto_update": s.auto_update,
                 "overlay_enabled": s.overlay_enabled, "overlay_mode": s.overlay_mode,
                 "overlay_corner": s.overlay_corner, "overlay_names": s.overlay_show_names,
-                "menu_bar_devices": s.menu_bar_devices,
+                "menu_bar_devices": s.menu_bar_devices, "show_in_menu_bar": !s.menu_bar_hidden,
                 "language": s.language, "theme": s.theme, "autostart_banner_dismissed": s.autostart_banner_dismissed,
             },
             "autostart": autostart::is_registered(),
@@ -664,6 +747,7 @@ impl MacApp {
             },
             "overlay": { "entries": overlay, "shortcut": shortcut(s.overlay_hotkey_key, s.overlay_hotkey_modifiers) },
             "sounds": sound_menu,
+            "icons_taken": self.icons_taken,
             "needs_permission": needs_permission,
         })
     }
@@ -705,7 +789,7 @@ fn notice(title: &str, text: &str, system_sound: bool) -> Value {
 
 /// The reminder with these devices; `test`: the sample, which a click only closes. "auto_close": the seconds after
 /// which it closes on its own as if snoozed, null while it waits for an answer.
-fn alert(due: &[AlertItem], settings: &AppSettings, test: bool) -> Value {
+fn alert(due: &[AlertItem], settings: &AppSettings, icons: &Path, test: bool) -> Value {
     let critical = due.iter().any(|d| d.critical);
     let items: Vec<Value> = due
         .iter()
@@ -713,6 +797,7 @@ fn alert(due: &[AlertItem], settings: &AppSettings, test: bool) -> Value {
             json!({
                 "id": d.id, "name": d.name, "kind": kind(d.kind), "level": format!("{}%", d.level),
                 "percent": d.level, "critical": d.critical,
+                "picture": icons::existing(icons, d.picture.as_deref()).map(|p| p.display().to_string()),
             })
         })
         .collect();
@@ -726,13 +811,21 @@ fn alert(due: &[AlertItem], settings: &AppSettings, test: bool) -> Value {
     })
 }
 
-fn device(d: &DeviceView) -> Value {
-    json!({
-        "id": d.id, "name": d.name, "kind": kind(d.kind), "subtitle": d.subtitle, "connected": d.connected,
+impl MacApp {
+    /// One device of the window's list, with what its menu's "Icon" row needs: the kind it says it is, the picture it
+    /// has (shown, or kept while a kind is picked over it) and whether anything but its own kind's symbol stands for
+    /// it, which offers the way back.
+    fn device(&self, d: &DeviceView) -> Value {
+        json!({
+            "id": d.id, "name": d.name, "kind": kind(d.kind), "subtitle": d.subtitle, "connected": d.connected,
+            "picture": self.picture(d.picture.as_deref()), "own_kind": kind(d.own_kind),
+            "own_picture": self.picture(d.own_picture.as_deref()), "own_picture_name": d.own_picture,
+            "custom_icon": d.custom_icon,
         "pinned": d.pinned, "level_text": d.level_text, "tone": d.tone.name(), "charging": d.charging,
-        "indeterminate": d.indeterminate, "fill": d.fill, "custom_name": d.custom_name, "own_name": d.own_name,
-        "source": d.source, "alerts": d.alerts, "low": d.low, "critical": d.critical, "own_levels": d.own_levels,
-    })
+            "indeterminate": d.indeterminate, "fill": d.fill, "custom_name": d.custom_name, "own_name": d.own_name,
+            "source": d.source, "alerts": d.alerts, "low": d.low, "critical": d.critical, "own_levels": d.own_levels,
+        })
+    }
 }
 
 fn shortcut(key: i32, modifiers: i32) -> Value {

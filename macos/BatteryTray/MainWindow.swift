@@ -48,6 +48,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate 
                         display: false)
     }
 
+    /// The window, for a sheet over it (the open panel of a device's picture)
+    var sheetParent: NSWindow { window }
+
     func show() {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

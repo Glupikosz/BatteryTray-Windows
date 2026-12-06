@@ -148,17 +148,29 @@ func symbol(_ kind: String) -> String {
     }
 }
 
-/// A device's kind as its symbol, `size` points across
+/// A device's kind as its symbol, `size` points across; or the user's picture for it, in its own colors, faint while
+/// the device is off (macOS greys it in a tinted or dimmed widget, as any picture there)
 struct KindSymbol: View {
     let device: Feed.Device
     let size: CGFloat
     let palette: Palette
 
     var body: some View {
-        Image(systemName: symbol(device.kind))
-            .font(.system(size: size * 0.75, weight: .medium))
-            .frame(width: size, height: size)
-            .foregroundStyle(palette.name(device))
+        if let name = device.picture,
+           let picture = NSImage(contentsOf: Feed.pictures.appendingPathComponent(name)) {
+            Image(nsImage: picture)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size * 0.85, height: size * 0.85)
+                .frame(width: size, height: size)
+                .opacity(device.connected ? 1 : 0.45)
+        } else {
+            Image(systemName: symbol(device.kind))
+                .font(.system(size: size * 0.75, weight: .medium))
+                .frame(width: size, height: size)
+                .foregroundStyle(palette.name(device))
+        }
     }
 }
 

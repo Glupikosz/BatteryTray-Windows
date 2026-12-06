@@ -190,15 +190,16 @@ struct Banner<Buttons: View>: View {
     }
 }
 
-/// The kind of device, with a green dot while it is connected.
+/// The kind of device, or the user's picture for it (faint while it is off, as the symbol is grey), with a green dot
+/// while it is connected.
 struct KindIcon: View {
     let kind: String
+    var picture: String? = nil
     let connected: Bool
     let size: CGFloat
 
     var body: some View {
-        Image(systemName: symbol(kind))
-            .font(.system(size: size))
+        DeviceGlyph(kind: kind, picture: picture, size: size, faint: !connected)
             .foregroundStyle(connected ? .primary : .secondary)
             .frame(width: 34, height: 30)
             .overlay(alignment: .bottomTrailing) {
@@ -262,7 +263,7 @@ struct DeviceRowView: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-                KindIcon(kind: device.kind, connected: device.connected, size: card ? 20 : 15)
+                KindIcon(kind: device.kind, picture: device.picture, connected: device.connected, size: card ? 20 : 15)
                 VStack(alignment: .leading, spacing: renaming ? 6 : 2) {
                     if renaming {
                         RenameField(device: device, size: card ? 15 : 13)
@@ -348,7 +349,7 @@ struct HiddenRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            KindIcon(kind: device.kind, connected: false, size: 15)
+            KindIcon(kind: device.kind, picture: device.picture, connected: false, size: 15)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name).foregroundStyle(.secondary).lineLimit(1)
                 Text(device.subtitle).font(.caption).foregroundStyle(.secondary)
@@ -413,7 +414,8 @@ struct RenameField: View {
     }
 }
 
-/// A device's menu: rename, pin, hide; its low battery reminders, at its own levels or the global ones.
+/// A device's menu: rename, pin, hide; its icon (`IconChoice`); its low battery reminders, at its own levels or the
+/// global ones.
 struct DeviceMenu: View {
     @EnvironmentObject var model: AppModel
     let device: Device
@@ -434,6 +436,8 @@ struct DeviceMenu: View {
                 close()
                 model.send(["cmd": "hide", "id": device.id, "hidden": true])
             }
+            Divider().padding(.vertical, 4)
+            IconChoice(device: device, close: close)
             Divider().padding(.vertical, 4)
             Toggle(isOn: Binding(
                 get: { device.alerts },

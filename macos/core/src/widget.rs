@@ -5,6 +5,7 @@
 //! or stops charging, runs low; a name; the language) asks at once.
 
 use crate::app::{kind, Effects};
+use crate::icons::{self, Thumbnail};
 use batterytray::loc::{self, t};
 use batterytray::log;
 use batterytray::view::WidgetView;
@@ -41,11 +42,17 @@ impl WidgetFeed {
     }
 
     /// What the widgets show now: written when it changed, with the effect that asks WidgetKit to draw them again
-    /// when the change is due. `running`: false once the app quits; the widgets then say it is closed.
-    pub fn update(&mut self, view: &WidgetView, running: bool, now: Instant) -> Effects {
-        let mut feed = feed(view, running);
+    /// when the change is due, after the one that has the Swift app make the small copies of the users' pictures
+    /// the widgets lack. `icons`: the Icons folder. `running`: false once the app quits; the widgets then say it is
+    /// closed.
+    pub fn update(&mut self, view: &WidgetView, icons: &Path, running: bool, now: Instant) -> Effects {
+        let thumbnails: Vec<Option<Thumbnail>> =
+            view.devices.iter().map(|d| d.picture.as_deref().and_then(|name| icons::thumbnail(icons, name))).collect();
+        let mut feed = feed(view, &thumbnails, running);
         let text = feed.to_string();
+        let mut effects = Vec::new();
         if text != self.written {
+            effects.extend(self.pictures(&thumbnails));
             if let Err(e) = write(&self.file, &text) {
                 log::write(&format!("widgets: can't write {}: {e}", self.file.display()));
             }
@@ -59,14 +66,39 @@ impl WidgetFeed {
             let shape = feed.to_string();
             if shape != self.shape {
                 self.shape = shape;
-                return self.redraw(now);
+                effects.extend(self.redraw(now));
+                return effects;
             }
             self.levels_changed = true;
         }
         match self.asked {
-            Some(asked) if self.levels_changed && now.duration_since(asked) >= LEVELS_EVERY => self.redraw(now),
-            _ => Vec::new(),
+            Some(asked) if self.levels_changed && now.duration_since(asked) >= LEVELS_EVERY => {
+                effects.extend(self.redraw(now))
+            }
+            _ => {}
         }
+        effects
+    }
+
+    /// The widgets' copies of the users' pictures (`widget/pictures`): those the feed names and the folder lacks, for
+    /// the Swift app to draw small there; those it names no more are deleted.
+    fn pictures(&self, thumbnails: &[Option<Thumbnail>]) -> Option<Value> {
+        let folder = self.file.parent()?.join("pictures");
+        let wanted: Vec<&Thumbnail> = thumbnails.iter().flatten().collect();
+        if let Ok(entries) = std::fs::read_dir(&folder) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if !wanted.iter().any(|t| name.to_str() == Some(t.name.as_str())) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        let missing: Vec<Value> = wanted
+            .iter()
+            .filter(|t| !folder.join(&t.name).is_file())
+            .map(|t| json!({ "from": t.from.display().to_string(), "to": folder.join(&t.name).display().to_string() }))
+            .collect();
+        (!missing.is_empty()).then(|| json!({ "type": "widget_pictures", "pictures": missing }))
     }
 
     fn redraw(&mut self, now: Instant) -> Effects {
@@ -84,13 +116,15 @@ impl WidgetFeed {
 /// with four places and one with six shows (indices into "devices"), and the texts the widgets take from the app, in
 /// its language. A device that is off has "seen", when its last level was read, in seconds since 1970, and the date
 /// to say when that is a day ago or more.
-fn feed(view: &WidgetView, running: bool) -> Value {
+fn feed(view: &WidgetView, thumbnails: &[Option<Thumbnail>], running: bool) -> Value {
     let devices: Vec<Value> = view
         .devices
         .iter()
-        .map(|d| {
+        .zip(thumbnails)
+        .map(|(d, thumbnail)| {
             json!({
                 "id": d.id, "name": d.name, "kind": kind(d.kind), "connected": d.connected, "level": d.level_text,
+                "picture": thumbnail.as_ref().map(|t| t.name.clone()),
                 "fill": d.fill, "estimate": d.estimate, "power": d.power, "indeterminate": d.indeterminate,
                 "tone": d.tone.name(), "detail": d.detail, "seen": d.seen.map(|s| s.timestamp()),
                 "seen_date": d.seen.map(|s| loc::date_time(&s)),
@@ -156,11 +190,12 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("batterytray-widget-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let mut feed = WidgetFeed::new(&folder, true);
+        let icons = crate::icons::folder(&folder);
         let s = AppSettings::default();
         let start = Instant::now();
         let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
         let mut update = |levels: &[(&str, Option<i32>, bool)], running: bool, minutes: u64| {
-            feed.update(&view::widget_view(&rows(levels), &s), running, at(minutes)).len()
+            feed.update(&view::widget_view(&rows(levels), &s), &icons, running, at(minutes)).len()
         };
 
         // The first state redraws, and is in the file
@@ -185,7 +220,51 @@ mod tests {
 
         // The demo's devices are written, never drawn
         let mut demo = WidgetFeed::new(&folder, false);
-        assert!(demo.update(&view::widget_view(&rows(&[("a", Some(50), false)]), &s), true, start).is_empty());
+        assert!(demo.update(&view::widget_view(&rows(&[("a", Some(50), false)]), &s), &icons, true, start).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_users_picture_comes_to_the_widgets_as_a_small_copy_the_app_makes() {
+        let folder = std::env::temp_dir().join(format!("batterytray-widget-pictures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let icons = crate::icons::folder(&folder);
+        std::fs::create_dir_all(&icons).unwrap();
+        std::fs::write(icons.join("hexa.png"), b"png").unwrap();
+        let mut feed = WidgetFeed::new(&folder, true);
+        let mut s = AppSettings::default();
+        s.set_picture("a", "hexa.png");
+        s.set_picture("b", "gone.png");
+        let devices = rows(&[("a", Some(50), false), ("b", Some(60), false)]);
+        let with_icons = |s: &AppSettings| -> Vec<DeviceRow> {
+            batterytray::rows::rows(devices.iter().filter_map(|r| r.current.clone()).collect(), &[], s)
+        };
+        let effects = feed.update(&view::widget_view(&with_icons(&s), &s), &icons, true, Instant::now());
+        // The copy is asked for before the widgets are drawn; a picture whose file is gone has the kind's symbol
+        assert_eq!(
+            effects.iter().map(|e| e["type"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["widget_pictures", "widget_reload"]
+        );
+        let wanted = &effects[0]["pictures"];
+        assert_eq!(wanted.as_array().unwrap().len(), 1);
+        let to = std::path::PathBuf::from(wanted[0]["to"].as_str().unwrap());
+        assert_eq!(wanted[0]["from"].as_str(), Some(icons.join("hexa.png").to_str().unwrap()));
+        assert_eq!(to.parent(), Some(folder.join("widget").join("pictures").as_path()));
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(folder.join("widget").join("devices.json")).unwrap())
+                .unwrap();
+        let named: Vec<Option<&str>> =
+            written["devices"].as_array().unwrap().iter().map(|d| d["picture"].as_str()).collect();
+        assert_eq!(named, [to.file_name().and_then(|n| n.to_str()), None]);
+
+        // Made (the app makes the folder too): not asked again; a copy no device names any more goes
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(&to, b"small").unwrap();
+        std::fs::write(to.with_file_name("old.png-1-1.png"), b"old").unwrap();
+        s.set_picture("b", "hexa.png");
+        let effects = feed.update(&view::widget_view(&with_icons(&s), &s), &icons, true, Instant::now());
+        assert!(effects.iter().all(|e| e["type"] != "widget_pictures"));
+        assert!(to.is_file() && !to.with_file_name("old.png-1-1.png").exists());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

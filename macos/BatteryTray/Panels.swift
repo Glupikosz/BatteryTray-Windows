@@ -310,8 +310,7 @@ struct ReminderView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     let color = Tone.color(item["critical"] as? Bool == true ? "bad" : "warn")
                     HStack(spacing: 12) {
-                        Image(systemName: symbol(item["kind"] as? String ?? ""))
-                            .font(.system(size: 18))
+                        DeviceGlyph(kind: item["kind"] as? String ?? "", picture: item["picture"] as? String, size: 18)
                             .frame(width: 40, height: 40)
                             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.08)))
                         VStack(alignment: .leading, spacing: 8) {
@@ -638,7 +637,7 @@ struct OverlayView: View {
                 FlowLayout(limit: state.rowLimit) {
                     ForEach(Array(state.entries.enumerated()), id: \.offset) { _, entry in
                         HStack(spacing: 7) {
-                            Image(systemName: symbol(entry.kind)).font(.system(size: 17))
+                            DeviceGlyph(kind: entry.kind, picture: entry.picture, size: 17)
                                 .foregroundStyle(Tone.color(entry.tone, alwaysDark: true))
                             if entry.showName {
                                 Text(entry.name).lineLimit(1).truncationMode(.tail).frame(maxWidth: 140, alignment: .leading)
