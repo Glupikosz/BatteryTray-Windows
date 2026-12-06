@@ -4,15 +4,17 @@
 //! headsets by HyperHeadset (github.com/LennardKittner/HyperHeadset), for the Corsair ones by OpenLinkHub
 //! (github.com/jurkovic-nikola/OpenLinkHub), and for the SteelSeries Arctis Nova Elite, the Sony INZONE Buds and the
 //! MCHOSE, FIFINE and VGN headsets by HaloBattery (github.com/HeyOkay/HaloBattery) and Wireless-Device-Battery-Monitor
-//! (github.com/krisgfx9/Wireless-Device-Battery-Monitor, src/drivers), and for ATK's N9 V2 headsets by Voltide
-//! (github.com/sdparklab/Voltide, src/Providers/ATKN9V2UltimateProvider.cs); this is an independent implementation.
+//! (github.com/krisgfx9/Wireless-Device-Battery-Monitor, src/drivers), for ATK's N9 V2 headsets by Voltide
+//! (github.com/sdparklab/Voltide, src/Providers/ATKN9V2UltimateProvider.cs), and for the Arctis Pro Wireless's base
+//! station by HaloBattery (pull request 389) and Arctis Sound Manager (github.com/loteran/Arctis-Sound-Manager,
+//! devices/arctis_pro_wireless.yaml and issue 363); this is an independent implementation.
 //! Byte positions below are as hidapi returns them: for devices without report IDs Windows puts a 0x00 in front of
 //! every input report, which `Io::data` strips the same way hidapi does.
 //! Read-only status queries; not yet verified on hardware by this project, which is why the first exchange with
 //! each headset goes to the log.
 
 use super::devices::{map, off, on, Io, Spec, State};
-use super::{pad, sleep_ms};
+use super::{contains_ignore_case, pad, sleep_ms};
 use crate::sys;
 
 // Voltage (mV) -> percent tables HeadsetControl uses for the Logitech headsets
@@ -484,7 +486,10 @@ pub static SPECS: &[Spec] = &[
         query: |io| status_5565(io, mhub_status),
         ..Spec::HEADSET
     },
-    // One Windows PC showed this dongle with another vendor page, so any vendor collection is tried
+    // One Windows PC showed this dongle with another vendor page, so any vendor collection is tried. The MCHOSE S9
+    // Pro's dongle has the same IDs and no level to give: it takes the request and stays silent, and MCHOSE's own
+    // program shows no battery for it (its owners in Wireless-Device-Battery-Monitor's issues 809 and 4184). It
+    // names itself, so it is left alone, and whatever else comes with these IDs is listed once it has answered.
     Spec {
         key: "mchose-v9-pro",
         name: "MCHOSE V9 Pro",
@@ -493,6 +498,8 @@ pub static SPECS: &[Spec] = &[
         page: 0,
         usage: 0,
         interface: -1,
+        accept: Some(|i| i.usage_page >= 0xFF00 && !is_mchose_s9(i.product.as_deref())),
+        shared: true,
         query: |io| status_5565(io, v9_pro_status),
         ..Spec::HEADSET
     },
@@ -666,14 +673,64 @@ fn arctis_9(io: &mut Io) -> sys::Result<State> {
     })
 }
 
+/// How long the Arctis Pro Wireless's base station is given for a reply, and the pause before a request: its
+/// replies come within milliseconds, and SteelSeries GG leaves 35 ms between its own commands to this base.
+const ARCTIS_PRO_TIMEOUT_MS: u64 = 500;
+const ARCTIS_PRO_PAUSE_MS: u64 = 40;
+
+/// The Arctis Pro Wireless is asked through its base station, which is on USB and answers whether the headset is on
+/// or not: 41 AA for the radio link, then 40 AA for the headset's battery (see `arctis_pro_link`,
+/// `arctis_pro_level`). The base has no report IDs, so on Windows a 00 goes in front of a request. Without it
+/// Windows takes the write and the base says nothing (HaloBattery's pull request 389, tried on a base;
+/// HeadsetControl has no 00 there because Linux sends such a report whole): then the only reports to read are the
+/// answers to SteelSeries GG's own requests, when it runs, and the headset comes and goes with them (issue #81).
 fn arctis_pro_wireless(io: &mut Io) -> sys::Result<State> {
-    match io.ask(&pad(31, &[0x41, 0xAA]), |d| !d.is_empty(), 4, false)? {
-        Some(link) if link[0] != 0x02 => {}
-        _ => return Ok(off()),
+    io.set_timeout(ARCTIS_PRO_TIMEOUT_MS);
+    let link = arctis_pro_twice(io, 0x41, |d| arctis_pro_link(d).is_some())?;
+    if link.and_then(|d| arctis_pro_link(&d)) != Some(true) {
+        return Ok(off());
     }
-    Ok(io
-        .ask(&pad(31, &[0x40, 0xAA]), |d| !d.is_empty(), 4, false)?
-        .map_or_else(off, |r| on(map(r[0] as i32, 0, 4, 0, 100), false)))
+    let level = arctis_pro_twice(io, 0x40, |d| arctis_pro_level(d).is_some())?;
+    Ok(match level.and_then(|d| arctis_pro_level(&d)) {
+        Some(level) => on(level, false),
+        None => State { detail: Some("d.levelUnknown".into()), ..State::new(true, None, false) },
+    })
+}
+
+/// Asks the base until the same answer has come twice in a row, four times at most. No reply of this base names its
+/// request, and every program that has the collection open gets every reply: GG asks for the link and the battery
+/// too, and for the spare battery in the base's slot (42 AA), whose answer looks like the headset's level. So one
+/// answer alone may be somebody else's. A request the base let fall is sent again.
+fn arctis_pro_twice(io: &mut Io, command: u8, fits: fn(&[u8]) -> bool) -> sys::Result<Option<Vec<u8>>> {
+    let mut last = None;
+    for _ in 0..4 {
+        sleep_ms(ARCTIS_PRO_PAUSE_MS);
+        let Some(reply) = io.ask(&[0x00, command, 0xAA], fits, 4, false)? else { continue };
+        let answer = [reply[0], reply[1]];
+        if last == Some(answer) {
+            return Ok(Some(reply));
+        }
+        last = Some(answer);
+    }
+    Ok(None)
+}
+
+/// The answer to 41 AA, [mode, status]: 04 02 with the headset on the air and 02 02 without it, as two owners'
+/// bases gave them. Some(true) = the headset is there; None = not such an answer.
+pub fn arctis_pro_link(d: &[u8]) -> Option<bool> {
+    match d {
+        [0x04, _, ..] => Some(true),
+        [0x02, _, ..] => Some(false),
+        _ => None,
+    }
+}
+
+/// The answer to 40 AA, [level]: the base's own five steps, 0 to 4. None = not such an answer.
+pub fn arctis_pro_level(d: &[u8]) -> Option<i32> {
+    match d {
+        [level @ 0..=4, _, ..] => Some(map(*level as i32, 0, 4, 0, 100)),
+        _ => None,
+    }
 }
 
 fn arctis_nova_pro(io: &mut Io) -> sys::Result<State> {
@@ -851,6 +908,11 @@ fn v9_pro_status(status: u8) -> Option<(bool, bool)> {
 
 /// What the dongle puts in the status byte when it has lost its headset (the HT6), or the headset is asleep (M HUB).
 const STATUS_5565_AWAY: u8 = 0x1A;
+
+/// Whether a dongle with the MCHOSE V9 Pro's IDs says it is an S9's ("MCHOSE S9 PRO"), which has no level to ask for.
+pub fn is_mchose_s9(product: Option<&str>) -> bool {
+    product.is_some_and(|p| contains_ignore_case(p, "S9"))
+}
 
 /// The status request several C-Media dongles share: 55 65 01, answered by 55 65 <level> <status>. Other 55 xx
 /// reports come on the same collection (the HT6 says 55 0A when its headset is switched off).
@@ -1209,6 +1271,51 @@ mod tests {
         assert_eq!(parse_5565(&[0x55, 0x65, 0x32, 0x02], v9_pro_status), state(true, Some(50), false));
         assert_eq!(parse_5565(&[0x55, 0x65, 0x32, 0x00], v9_pro_status), state(true, Some(50), true));
         assert_eq!(parse_5565(&[0x55, 0x65, 0x00, 0x00], v9_pro_status), off());
+    }
+
+    #[test]
+    fn a_dongle_that_says_it_is_an_s9_is_not_asked_as_a_v9_pro() {
+        let spec = SPECS.iter().find(|s| s.key == "mchose-v9-pro").unwrap();
+        let dongle = |page: u16, product: Option<&str>| crate::hid::HidInfo {
+            usage_page: page,
+            usage: 0x0001,
+            input_length: 64,
+            output_length: 64,
+            product: product.map(str::to_string),
+            ..Default::default()
+        };
+        let accept = spec.accept.unwrap();
+        // The S9 Pro's two vendor collections, as its owners' dumps have them
+        assert!(!accept(&dongle(0xFF90, Some("MCHOSE S9 PRO"))));
+        assert!(!accept(&dongle(0xFF82, Some("MCHOSE S9 PRO"))));
+        // Any vendor collection of a dongle that says something else, or nothing
+        assert!(accept(&dongle(0xFF90, Some("MCHOSE V9 PRO"))));
+        assert!(accept(&dongle(0xFF13, None)));
+        assert!(!accept(&dongle(0x000C, Some("MCHOSE V9 PRO"))));
+        // What never answers with these IDs isn't listed
+        assert!(spec.shared);
+    }
+
+    #[test]
+    fn arctis_pro_wireless_link_and_level() {
+        // Two owners' bases (HaloBattery's pull request 389, Arctis Sound Manager's issue 363): the headset on, then
+        // off, and its battery at two and three bars of four
+        assert_eq!(arctis_pro_link(&reply(&[0x04, 0x02])), Some(true));
+        assert_eq!(arctis_pro_link(&reply(&[0x02, 0x02])), Some(false));
+        assert_eq!(arctis_pro_level(&reply(&[0x02, 0x00])), Some(50));
+        assert_eq!(arctis_pro_level(&reply(&[0x03, 0x00])), Some(75));
+        assert_eq!(arctis_pro_level(&reply(&[0x00, 0x00])), Some(0));
+        assert_eq!(arctis_pro_level(&reply(&[0x04, 0x00])), Some(100));
+    }
+
+    #[test]
+    fn arctis_pro_wireless_other_reports_are_not_the_answer() {
+        // What issue #81's log had for a link while GG was asking the base for something else
+        assert_eq!(arctis_pro_link(&reply(&[0x01, 0x00])), None);
+        assert_eq!(arctis_pro_link(&reply(&[0x00, 0x00, 0x00, 0x03, 0x0A])), None);
+        assert_eq!(arctis_pro_level(&reply(&[0x05, 0x00])), None);
+        assert_eq!(arctis_pro_level(&[0x02]), None);
+        assert_eq!(arctis_pro_link(&[]), None);
     }
 
     #[test]
