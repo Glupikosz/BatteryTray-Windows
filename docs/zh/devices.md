@@ -60,6 +60,7 @@
 | **Ardor Renegade** | 2.4 GHz 接收器 `25A7:FA4A` | ✅ 已测试 |
 | **AJAZZ T520 Max** | 2.4 GHz 接收器 `A8A5:2266` 或数据线 `A8A4:2266` | ✅ 已测试 |
 | 使用接收器 `A8A5:2255` 的鼠标：**AJAZZ** AJ139 V2 MC、K-Snake X11、Noir M2-NEX、MCHOSE G7 Pro；**MCHOSE G3 V2**（`3837:4245`） | 2.4 GHz 接收器或数据线 | 支持 |
+| AHUB 网页驱动支持的 **AJAZZ** 鼠标：AJ200 / AJ200P NL AI（MC、Pro+、Ultra、Ultra+、S Ultra、Master）、AJ139 V4、AJ139P V3、AJ159 V2 / V3、AJ159S V3、T520 和 T520 AI Ultra；BOW MB163P | 2.4 GHz 接收器（`363C:ED00` 等）或数据线 | 支持 |
 | **Glorious** Model O / O- / D / D- Wireless、Model O PRO、Series One PRO、Model O 2 PRO / D 2 PRO（及 4K/8KHz 版）、Series 2 PRO | 2.4 GHz 接收器或数据线 | 支持 |
 | Aurora 世代的 **LAMZU** 鼠标：Maya X、Maya、Inca、Tachi、Paro、Thorn、Atlantis OG Champion、Atlantis Mini、Orcus 等 | 2.4 GHz 接收器（1K、8K）或数据线 | 支持 |
 | **WLmouse** Beast X（Pro、Mini、Max、V2）、Beast G、Beast Miao、Huan、Strider、Ying、Sword X；**G-Wolves** Fenrir、HTX、HTS、HSK、HTR、HT-S2 系列；Arbiter Studio Akitsu；Attack Shark R5 Ultra / R6 / R8；CRDRAKO KO-ONE；LunaFury LUNA33 / TYPE33 | 2.4 GHz 接收器或数据线 | 支持 |
