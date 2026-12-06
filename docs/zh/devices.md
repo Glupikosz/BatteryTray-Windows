@@ -84,6 +84,7 @@
 | 使用 CompX “BY” 接收器的键盘：**MCHOSE**（K99 V2、G75 Pro、X75、G87、K87 等）、**AULA**（F75、F75 Max、F87 Pro、F99）、**VGN**（V98 Pro V3、V87 V2、N75 V2、V108）、**iLovBee** B75、Redragon Horus Pro | 2.4 GHz 接收器（`3554:FA09`、`3554:FB40`、`41E4:2001`、`258A:024F`、`258A:01BB` 等） | 支持 |
 | 使用 SONiX 接收器的键盘：**Attack Shark X85**、EWEADN X87、**AJAZZ** AK820 Pro / MAX / Max Plus、EPOMAKER EA75、**AULA** F87 Pro V2 / F99 MAX / F108 Pro 等 | 2.4 GHz 接收器（`0C45:FEFE`、`0C45:FDFD`、`0C45:FEFC`、`05AC:024F`） | 支持 |
 | **CHERRY** MX 3.0S Wireless、MX 2.0S Wireless / WL Pro、PIXIU 75；**ATK** V75X、Z87；使用接收器 `320F:5088` 的 **VGN / VXE** S99、V98 Pro、N75 Pro、VXE75、V87；AJAZZ AK992；Attack Shark X98；URX Core75；MCHOSE K87 V3；**Alienware** Pro Wireless Gaming Keyboard | 2.4 GHz 接收器或数据线 | 支持 |
+| **SteelSeries** Apex Pro TKL Wireless Gen 3 | 接收器 `1038:1644` 或数据线 | 支持 |
 | **Apple 妙控键盘**（2015、2021、USB-C；带触控 ID 和带数字小键盘的型号），*仅 Windows*（macOS 自己会显示它的电量） | 蓝牙 | 支持 |
 
 ## 手柄
@@ -120,7 +121,7 @@
 - **Attack Shark X82 PRO HE** 键盘用数据线充电时仍连接在接收器上，但此时报告的电量比实际高 20–30%，拔掉数据线后又恢复正确。很可能是键盘根据电池电压估算电量，而充电会抬高电压。没有任何信息能说明键盘插着线：接收器的回复不变，也不会出现新的 USB 设备，厂商自己的驱动显示的也是同样偏高的电量。因此数字按原样显示（[#5](https://github.com/qu1ncky/BatteryTray/issues/5)）。
 - **AJAZZ T520 Max** 充电时会在电池充满之前就报告 100%，所以充电时只显示充电标志，不显示数字。
 - **使用 Xenta 接收器的鼠标**（`1D57:FA60`：Attack Shark、FURYCUBE、Delux、Inphic、MAMBASNAKE、IO）每 2 秒自己发送一次电量；BatteryTray 只是监听，不向它们发送任何内容。插线或放在充电底座上时，它们发送的数字会停住不变，因此这时显示充电标志，鼠标离开充电器几秒后会恢复真实电量。型号由这些消息中的代码区分：代码未知的鼠标会显示为无电量，它的消息会写入日志——请把 `%LOCALAPPDATA%\BatteryTray\log.txt` 中的 `Xenta` 行发到 [Issues](https://github.com/qu1ncky/BatteryTray/issues)，以便添加支持。
-- **分档显示的电量**。有些设备只报告少数几档电量，所以百分比按档跳变：较老的 ASUS ROG 鼠标每档 25%，使用 Areson `FA07` / `FA08` 接收器的鼠标和 Ardor Renegade 每档 10%，VAXEE 鼠标每档 5%，Flydigi 手柄有自己的分档；Xbox 手柄只有 4 档（通过 Xbox 无线适配器和经典蓝牙），Switch 手柄有 5 档。Finalmouse 的电量是估算值，带“≈”显示，所有根据电池电压估算的电量也是如此。
+- **分档显示的电量**。有些设备只报告少数几档电量，所以百分比按档跳变：较老的 ASUS ROG 鼠标每档 25%，使用 Areson `FA07` / `FA08` 接收器的鼠标和 Ardor Renegade 每档 10%，VAXEE 鼠标和 SteelSeries Apex Pro TKL Wireless Gen 3 每档 5%，SteelSeries Arctis Pro Wireless 每档 25%，Flydigi 手柄有自己的分档；Xbox 手柄只有 4 档（通过 Xbox 无线适配器和经典蓝牙），Switch 手柄有 5 档。Finalmouse 的电量是估算值，带“≈”显示，所有根据电池电压估算的电量也是如此。
 - **使用 SONiX 接收器的键盘**不报告是否在充电，所以没有充电标志。
 - **多个品牌共用的接收器**。许多廉价 2.4 GHz 接收器在毫不相关的产品中使用相同的 USB ID。使用这类 ID 的设备在第一次回复后才会出现在列表中，以免有人的列表里出现一把自己并没有的“休眠”键盘；在此之前，询问它的间隔会越来越长。如果你的设备在表中却没有出现，请唤醒它并等一分钟；如果仍然没有，请把 `log.txt` 发到 [Issues](https://github.com/qu1ncky/BatteryTray/issues)。
 - **键盘**最多每 5 分钟询问一次（有些每 35 分钟一次），因为询问可能让键盘无法进入休眠。
@@ -128,6 +129,7 @@
 - **ASUS ROG Omni Receiver**：同一接收器上的鼠标和键盘会分别列出。
 - **ASTRO A50** 基座的开关必须拨到 PC，并且在 ASTRO Command Center 打开时无法读取。
 - **ATK N9 Pro、N9 Ultra** 耳机（初代，不含 V2）在 ATK HUB 打开时无法读取：两者不能同时使用接收器。
+- **MCHOSE S9 Pro** 通过它的 2.4 GHz 接收器不报告电量（MCHOSE 自己的软件同样不显示），所以不会列出。它的接收器与 V9 Pro 的 USB ID 相同。
 - **Sony PULSE 3D** 和 **Incott 鼠标**只在有变化时才报告，所以会在开机或移动后稍晚一点出现。
 - **通过经典蓝牙连接的 Xbox 手柄**会在手柄发送电池报告后出现。
 - **蓝牙设备**只在连接时列出：断开后 Windows 仍会保留一个过时的百分比。在 Windows 上，低功耗蓝牙设备的电量直接从设备上读取。在 Mac 上，蓝牙设备连接后且 macOS 已知道其电量时才会出现；macOS 自己不显示电量的低功耗蓝牙设备需要蓝牙权限。
