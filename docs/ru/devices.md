@@ -60,6 +60,7 @@
 | **Ardor Renegade** | приёмник 2,4 ГГц `25A7:FA4A` | ✅ Проверено |
 | **AJAZZ T520 Max** | приёмник 2,4 ГГц `A8A5:2266` или кабель `A8A4:2266` | ✅ Проверено |
 | Мыши на приёмнике `A8A5:2255`: **AJAZZ** AJ139 V2 MC, K-Snake X11, Noir M2-NEX, MCHOSE G7 Pro; **MCHOSE G3 V2** (`3837:4245`) | приёмник 2,4 ГГц или кабель | Поддерживается |
+| Мыши **AJAZZ** из веб-драйвера AHUB: AJ200 / AJ200P NL AI (MC, Pro+, Ultra, Ultra+, S Ultra, Master), AJ139 V4, AJ139P V3, AJ159 V2 / V3, AJ159S V3, T520 и T520 AI Ultra; BOW MB163P | приёмник 2,4 ГГц (`363C:ED00` и другие) или кабель | Поддерживается |
 | **Glorious** Model O / O- / D / D- Wireless, Model O PRO, Series One PRO, Model O 2 PRO / D 2 PRO (и версии 4K/8KHz), Series 2 PRO | приёмник 2,4 ГГц или кабель | Поддерживается |
 | Мыши **LAMZU** поколения Aurora: Maya X, Maya, Inca, Tachi, Paro, Thorn, Atlantis OG Champion, Atlantis Mini, Orcus и другие | приёмник 2,4 ГГц (1K, 8K) или кабель | Поддерживается |
 | **WLmouse** Beast X (Pro, Mini, Max, V2), Beast G, Beast Miao, Huan, Strider, Ying, Sword X; **G-Wolves** серии Fenrir, HTX, HTS, HSK, HTR, HT-S2; Arbiter Studio Akitsu; Attack Shark R5 Ultra / R6 / R8; CRDRAKO KO-ONE; LunaFury LUNA33 / TYPE33 | приёмник 2,4 ГГц или кабель | Поддерживается |
