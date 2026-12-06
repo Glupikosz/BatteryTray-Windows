@@ -25,6 +25,13 @@
 //! Alienware Pro Wireless Gaming Keyboard on its receiver 413C:211D: a feature report without an ID, 0E A1, on
 //! FF00:0001, answered by an input report 0E A1 LL SS, SS 04 with the cable in.
 //!
+//! SteelSeries Apex Pro TKL Wireless Gen 3 on its receiver 1038:1644 or its cable 1038:1646: the battery command of
+//! SteelSeries' mice (`steelseries.rs`) on the collection with usage page FFC0, 64-byte reports without an ID:
+//!   request  92 on the cable, D2 through the receiver (92 with the "wireless" bit 40); each is silent on the other
+//!   reply    CC VV    CC the command again, VV bit 7 the charger and the rest (level / 5) + 1
+//! Through the receiver a busy keyboard lets a reply fall instead of sending it late: with another program streaming
+//! lighting to it, one request in five to one in two went unanswered. So silence is asked again.
+//!
 //! Every request here only reads, but a request can count as activity. The owner of an ATK V75X saw HaloBattery's
 //! periodic requests keep the keyboard from falling asleep (HaloBattery, pull request 308), so that app asks only
 //! while the keyboard is typed on, and Wireless-Device-Battery-Monitor asks the 320F:5088 and ATK Z87 receivers every
@@ -40,8 +47,9 @@
 //! ajazz_ak992.cpp, aula_mouse.cpp, semico.cpp, via_dongle.cpp, mchose_modern.cpp; issues 324 and 886, pull request
 //! 2934), HaloBattery (providers/atk_keyboard.py, lofree.py, urx.py, alienware.py, docs/protocols.md, pull request
 //! 308), BatteryWatch (src/Providers.cs: the CHERRY frame), cherry-battery-state (cherry_battery.py: the MX 2.0S),
-//! myfinder-device-battery (engine/upstream-protocols.md: the VGN receiver, the MX 2.0S WL Pro) and openajazz
-//! (PROTOCOL.md: the Semico status query). Own implementation. Not yet verified on hardware by this project, which is
+//! myfinder-device-battery (engine/upstream-protocols.md: the VGN receiver, the MX 2.0S WL Pro), openajazz
+//! (PROTOCOL.md: the Semico status query) and sanshoku (steelseries/driver.go, decode.go and issue 31: the Apex, read
+//! on the keyboard on both connections). Own implementation. Not yet verified on hardware by this project, which is
 //! why the first exchange with each device goes to the log.
 
 use super::{off, off_because, on, Io, Spec, State, TableProvider};
@@ -224,6 +232,18 @@ static ROWS: &[Spec] = &[
         page: 0xFF00,
         usage: 0x0001,
         query: alienware_pro,
+        ..Spec::KEYBOARD
+    },
+    // ---- SteelSeries ----
+    // The collection next to it, FFC1, only sends
+    Spec {
+        key: "steelseries-apex-pro-tkl-wireless-gen-3",
+        name: "SteelSeries Apex Pro TKL Wireless Gen 3",
+        vid: 0x1038,
+        pids: &[0x1644, APEX_CABLE],
+        cable_pids: &[APEX_CABLE],
+        accept: Some(|i| i.usage_page == 0xFFC0 && i.input_length > 0 && i.output_length > 0),
+        query: apex_pro,
         ..Spec::KEYBOARD
     },
 ];
@@ -667,6 +687,38 @@ pub fn alienware_state(reply: &[u8]) -> State {
     }
 }
 
+// ---- SteelSeries ----
+
+const APEX_CABLE: u16 = 0x1646;
+
+/// How many times the Apex is asked before it counts as silent.
+const APEX_TRIES: usize = 3;
+
+/// A reply comes within milliseconds or not at all, so the wait is short and the request is repeated. Other reports
+/// arrive on the same collection; the reply is the one that starts with the command.
+fn apex_pro(io: &mut Io) -> sys::Result<State> {
+    let command = if io.product_id() == APEX_CABLE { 0x92 } else { 0xD2 };
+    io.set_timeout(300);
+    for _ in 0..APEX_TRIES {
+        if let Some(reply) = io.ask(&[0x00, command], |d| d.len() > 1 && d[0] == command, 8, false)? {
+            return Ok(apex_state(&reply));
+        }
+    }
+    Ok(asleep())
+}
+
+/// CC VV: bit 7 of VV is the charger, the rest (level / 5) + 1, so the level goes in steps of 5. The charger at 100%
+/// is a full battery. A value that gives no level from 0 to 100 is no reading.
+pub fn apex_state(reply: &[u8]) -> State {
+    let Some(&value) = reply.get(1) else { return asleep() };
+    let level = (value & 0x7F) as i32 * 5 - 5;
+    if !(0..=100).contains(&level) {
+        return asleep();
+    }
+    let charger = value & 0x80 != 0;
+    State { full: charger && level == 100, ..on(level, charger && level < 100) }
+}
+
 #[cfg(test)]
 mod tests {
     //! Captured frames, as the sources publish them: the ATK V75X's from HaloBattery (docs/protocols.md), the VGN
@@ -1040,6 +1092,37 @@ mod tests {
         assert_eq!(alienware_state(&h("0e a1 25 00")), state(true, Some(37), false));
         assert_eq!(alienware_state(&h("0e a1 5c 00")), state(true, Some(92), false));
         assert_eq!(alienware_state(&h("0e a1 5c 04")), state(true, Some(92), true));
+    }
+
+    #[test]
+    fn apex_pro_level_goes_in_steps_of_five() {
+        // The values sanshoku's tests have from the keyboard: 95 was its answer on the cable, full
+        assert_eq!(apex_state(&h("d2 14")), state(true, Some(95), false));
+        assert_eq!(apex_state(&h("d2 15")), state(true, Some(100), false));
+        assert_eq!(apex_state(&h("d2 02")), state(true, Some(5), false));
+        assert_eq!(apex_state(&h("92 8d")), state(true, Some(60), true));
+        assert_eq!(apex_state(&h("92 95")), State { full: true, ..state(true, Some(100), false) });
+    }
+
+    #[test]
+    fn apex_pro_values_that_are_no_level_are_no_reading() {
+        for reply in ["d2 00", "d2 80", "d2 7f", "d2 16"] {
+            assert_eq!(apex_state(&h(reply)), asleep(), "{reply}");
+        }
+        assert_eq!(apex_state(&[0xD2]), asleep());
+    }
+
+    #[test]
+    fn apex_pro_is_asked_on_the_collection_that_takes_requests() {
+        let key = "steelseries-apex-pro-tkl-wireless-gen-3";
+        assert!(accepts(key, &collection(0xFFC0, 0x0001, 65, "SteelSeries Apex Pro TKL Wireless Gen 3")));
+        let sends_only = HidInfo { output_length: 0, ..collection(0xFFC1, 0x0001, 65, "") };
+        assert!(!accepts(key, &sends_only));
+        assert!(!accepts(key, &HidInfo { usage_page: 0xFFC0, ..sends_only }));
+        assert!(!accepts(key, &collection(0x000C, 0x0001, 5, "")));
+        assert_eq!(row(key).cable_pids, &[0x1646]);
+        // Asked every 5 minutes like the other keyboards, not every 35
+        assert!(!KEPT_AWAKE.contains(&key) && !UNPROVEN.contains(&key));
     }
 
     #[test]
