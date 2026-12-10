@@ -225,6 +225,17 @@ pub struct AppSettings {
     /// it is a window of the app's laid over the taskbar, which nobody should find there unasked.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub taskbar_strip: bool,
+    /// Fork: a second battery (the spare in a base station's slot) under the device's level on the taskbar strip
+    pub strip_spare: bool,
+    /// Fork: a notice to swap the batteries when the headset is low and the spare in the base is full, and one when the
+    /// spare has charged
+    pub swap_alerts: bool,
+    /// Fork: the Arctis Pro Wireless base's sidetone (0-9) and the headset's auto-off (minutes) as last set from the
+    /// tray menu; the base can't be asked for them
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub station_sidetone: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub station_auto_off: Option<u8>,
     /// Version that ran last time; a different one means the app was just updated.
     pub last_run_version: Option<String>,
     pub devices: BTreeMap<String, DeviceSettings>,
@@ -272,6 +283,10 @@ impl Default for AppSettings {
             menu_bar_devices: 3,
             menu_bar_hidden: false,
             taskbar_strip: false,
+            strip_spare: true,
+            swap_alerts: true,
+            station_sidetone: None,
+            station_auto_off: None,
             last_run_version: None,
             devices: BTreeMap::new(),
             autostart_banner_dismissed: false,
@@ -388,6 +403,10 @@ impl AppSettings {
                 "MenuBarDevices" => set(&mut s.menu_bar_devices, int(v)),
                 "MenuBarHidden" => set(&mut s.menu_bar_hidden, v.as_bool()),
                 "TaskbarStrip" => set(&mut s.taskbar_strip, v.as_bool()),
+                "StripSpare" => set(&mut s.strip_spare, v.as_bool()),
+                "SwapAlerts" => set(&mut s.swap_alerts, v.as_bool()),
+                "StationSidetone" => set(&mut s.station_sidetone, v.as_u64().map(|n| Some(n.min(9) as u8))),
+                "StationAutoOff" => set(&mut s.station_auto_off, v.as_u64().map(|n| Some(n.min(250) as u8))),
                 "LastRunVersion" => match v {
                     Value::Null => true,
                     _ => set(&mut s.last_run_version, v.as_str().map(|t| Some(t.to_string()))),

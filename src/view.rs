@@ -324,6 +324,8 @@ pub struct BarSlot {
     pub tone: Tone,
     /// Charging or full on its charger: a lightning follows the level
     pub power: bool,
+    /// A second battery (the spare in a base station's slot), shown under the level: "100"
+    pub spare: Option<String>,
 }
 
 pub fn tray_view(rows: &[DeviceRow], s: &AppSettings) -> TrayView {
@@ -337,10 +339,11 @@ pub fn tray_view(rows: &[DeviceRow], s: &AppSettings) -> TrayView {
             let c = r.current.as_ref()?;
             match c.level {
                 Some(l) => Some(format!(
-                    "{}: {}{l}%{}",
+                    "{}: {}{l}%{}{}",
                     short(&r.name),
                     if c.estimate { "≈" } else { "" },
-                    if c.charging { " ⚡" } else { "" }
+                    if c.charging { " ⚡" } else { "" },
+                    c.spare.map(|spare| format!(", {}", tf("d.spare", &[&spare]))).unwrap_or_default()
                 )),
                 None if c.charging => Some(tf("tray.charging", &[&short(&r.name)])),
                 None => None,
@@ -412,6 +415,7 @@ fn bar_slot(r: &DeviceRow, c: &DeviceReading, s: &AppSettings) -> BarSlot {
         level: c.level.map(|l| format!("{}{l}", if c.estimate { "≈" } else { "" })).unwrap_or_default(),
         tone: level_tone(c.level, power, true, &r.id, s),
         power,
+        spare: c.spare.filter(|_| s.strip_spare).map(|l| l.to_string()),
     }
 }
 

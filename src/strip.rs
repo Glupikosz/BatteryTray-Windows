@@ -82,6 +82,8 @@ const PICTURE: f32 = 16.0;
 /// Between a device's glyph and its level, and between the level and the lightning
 const GLYPH_GAP: f32 = 5.0;
 const BOLT_GAP: f32 = 3.0;
+/// Fork: between a level and the spare battery's level under it
+const STACK_GAP: f32 = 3.0;
 /// The lightning of a device that charges, how wide and how high. After a level it is a mark beside the digits. Alone
 /// (a device that says nothing but that it charges) it stands where the level would, and is larger and as far from
 /// the glyph as a level: at the mark's size it looked lost beside the glyph.
@@ -122,6 +124,8 @@ pub struct Slot {
     pub level: String,
     pub tone: Tone,
     pub power: bool,
+    /// Fork: a second battery under the level (the spare in a base station's slot)
+    pub spare: Option<String>,
 }
 
 /// Everything the strip shows.
@@ -284,12 +288,15 @@ struct Piece {
     above: i32,
     mark: Mark,
     color: Rgba,
+    /// Fork: how far below (negative: above) the strip's middle the piece stands - the two levels of a device with a
+    /// spare battery, one over the other
+    dy: i32,
 }
 
 impl Piece {
     /// The row its ink starts at in a strip `h` high.
     fn top(&self, h: i32) -> i32 {
-        (h - self.tall).div_euclid(2)
+        (h - self.tall).div_euclid(2) + self.dy
     }
 }
 
@@ -362,7 +369,13 @@ fn layout(slots: &[Slot], scale: f32, paint: &Paint, measure: &mut dyn FnMut(Fac
     let shape = |(w, tall): (f32, f32)| Span { w: px(w).max(1), tall: px(tall), left: 0, above: 0 };
     let mut pieces = Vec::new();
     let mut x = px(PAD);
-    let mut add = |x: &mut i32, mark: Mark, color: Rgba| {
+    // Fork: the pieces and the measuring are passed in, not held, so that a stack of two levels can measure first
+    let place = |pieces: &mut Vec<Piece>,
+                 measure: &mut dyn FnMut(Face, &str) -> Span,
+                 x: &mut i32,
+                 mark: Mark,
+                 color: Rgba,
+                 dy: i32| {
         let span = match &mark {
             Mark::Text(face, text) => measure(*face, text),
             Mark::Bolt { alone } => shape(if *alone { BOLT_ALONE } else { BOLT }),
@@ -370,27 +383,47 @@ fn layout(slots: &[Slot], scale: f32, paint: &Paint, measure: &mut dyn FnMut(Fac
             Mark::Picture(_) => shape((PICTURE, PICTURE)),
         };
         let Span { w, tall, left, above } = span;
-        pieces.push(Piece { x: *x, w, tall, left, above, mark, color });
+        pieces.push(Piece { x: *x, w, tall, left, above, mark, color, dy });
         *x += w;
     };
+    macro_rules! add {
+        ($mark:expr, $color:expr) => {
+            place(&mut pieces, &mut *measure, &mut x, $mark, $color, 0)
+        };
+    }
     for (i, slot) in slots.iter().enumerate() {
         if i > 0 {
             x += px(RULE_GAP);
-            add(&mut x, Mark::Rule, paint.rule());
+            add!(Mark::Rule, paint.rule());
             x += px(RULE_GAP);
         }
         match &slot.picture {
-            Some(picture) => add(&mut x, Mark::Picture(picture.clone()), opaque(paint.text)),
-            None => add(&mut x, glyph(slot.glyph), opaque(paint.text)),
+            Some(picture) => add!(Mark::Picture(picture.clone()), opaque(paint.text)),
+            None => add!(glyph(slot.glyph), opaque(paint.text)),
         }
-        if !slot.level.is_empty() {
-            x += px(GLYPH_GAP);
-            add(&mut x, level(&slot.level), opaque(paint.level(slot.tone)));
+        match &slot.spare {
+            // Fork: the level over the spare's, centred together on the strip's middle, in one column as wide as
+            // the wider of the two
+            Some(spare) if !slot.level.is_empty() => {
+                x += px(GLYPH_GAP);
+                let color = opaque(paint.level(slot.tone));
+                let (top, bottom) = (measure(Face::Text, &slot.level), measure(Face::Text, spare));
+                let gap = px(STACK_GAP);
+                let (mut at_top, mut at_bottom) = (x, x);
+                place(&mut pieces, &mut *measure, &mut at_top, level(&slot.level), color, -(gap + bottom.tall + 1) / 2);
+                place(&mut pieces, &mut *measure, &mut at_bottom, level(spare), color, (top.tall + gap + 1) / 2);
+                x = at_top.max(at_bottom);
+            }
+            _ if !slot.level.is_empty() => {
+                x += px(GLYPH_GAP);
+                add!(level(&slot.level), opaque(paint.level(slot.tone)));
+            }
+            _ => {}
         }
         if slot.power {
             let alone = slot.level.is_empty();
             x += px(if alone { GLYPH_GAP } else { BOLT_GAP });
-            add(&mut x, Mark::Bolt { alone }, opaque(paint.text));
+            add!(Mark::Bolt { alone }, opaque(paint.text));
         }
     }
     (pieces, x + px(PAD))
@@ -1470,7 +1503,7 @@ mod tests {
     }
 
     fn slot(glyph: &'static str, level: &str, tone: Tone, power: bool) -> Slot {
-        Slot { glyph, picture: None, level: level.into(), tone, power }
+        Slot { glyph, picture: None, level: level.into(), tone, power, spare: None }
     }
 
     #[test]
@@ -1660,7 +1693,7 @@ mod tests {
     #[test]
     fn the_hairline_and_the_lightning_are_drawn_by_the_strip_itself() {
         let (w, h) = (30, 20);
-        let shape = |x, w, tall, mark, color| Piece { x, w, tall, left: 0, above: 0, mark, color };
+        let shape = |x, w, tall, mark, color| Piece { x, w, tall, left: 0, above: 0, mark, color, dy: 0 };
         let rule = shape(5, 1, 16, Mark::Rule, (255, 255, 255, 56));
         let lightning = shape(12, 7, 11, Mark::Bolt { alone: false }, (255, 255, 255, 255));
         let mut bits = vec![0u8; (w * h * 4) as usize];
@@ -1769,7 +1802,7 @@ mod tests {
         // GDI's part: a white block where a piece is, black elsewhere
         let (w, h) = (40, 20);
         let text = Mark::Text(Face::Text, "1".into());
-        let piece = Piece { x: 10, w: 6, tall: 8, left: 0, above: 0, mark: text, color: (0xF7, 0xC0, 0x4A, 255) };
+        let piece = Piece { x: 10, w: 6, tall: 8, left: 0, above: 0, mark: text, color: (0xF7, 0xC0, 0x4A, 255), dy: 0 };
         let drawn = || {
             let mut bits = vec![0u8; (w * h * 4) as usize];
             for y in 6..14 {

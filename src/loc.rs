@@ -222,6 +222,43 @@ static STRINGS: &[(&str, &str, &str, &str)] = &[
     ("taskbar.show", "Показывать заряд на панели задач", "Show battery levels on the taskbar", "在任务栏上显示电量"),
     ("taskbar.where", "Слева от значков у часов", "To the left of the icons by the clock", "显示在时钟旁图标的左侧"),
     ("taskbar.devices", "Устройств на панели задач", "Devices on the taskbar", "任务栏上显示的设备数"),
+    // Fork: the spare battery's notices
+    ("fork.swap.title", "Замените аккумулятор", "Swap the battery", "更换电池"),
+    (
+        "fork.swap.text",
+        "{0}: {1}%. Запасной аккумулятор в базе заряжен.",
+        "{0} is at {1}%. The spare in the base station is full.",
+        "{0} 电量 {1}%。基站中的备用电池已充满。",
+    ),
+    ("fork.spare.charged.title", "Запасной аккумулятор заряжен", "Spare battery charged", "备用电池已充满"),
+    (
+        "fork.spare.charged.text",
+        "{0}: аккумулятор в базовой станции заряжен на 100%.",
+        "{0}: the battery in the base station is at 100%.",
+        "{0}：基站中的电池已充满。",
+    ),
+    ("fork.swap.setting", "Напоминать о замене аккумулятора", "Battery swap notices", "电池更换提醒"),
+    (
+        "fork.swap.setting.about",
+        "Гарнитура разряжена, а запасной заряжен; запасной зарядился",
+        "The headset is low and the spare is full; the spare has charged",
+        "耳机电量低且备用电池已满；备用电池已充满",
+    ),
+    // Fork: the base station's settings in the tray menu
+    ("fork.station", "Базовая станция Arctis Pro", "Arctis Pro base station", "Arctis Pro 基站"),
+    ("fork.station.sidetone", "Самопрослушивание", "Sidetone", "侧音"),
+    ("fork.station.autooff", "Автовыключение гарнитуры", "Headset auto-off", "耳机自动关机"),
+    ("fork.station.off", "Выкл.", "Off", "关"),
+    ("fork.station.never", "Никогда", "Never", "从不"),
+    ("fork.station.minutes", "{0} мин", "{0} min", "{0} 分钟"),
+    // Fork: the spare battery under the headset's level on the strip
+    ("taskbar.spare", "Запасной аккумулятор", "Spare battery", "备用电池"),
+    (
+        "taskbar.spare.about",
+        "Под уровнем гарнитуры: аккумулятор в базовой станции",
+        "Under the headset's level: the battery charging in the base station",
+        "耳机电量下方：基站中充电的电池",
+    ),
     // The desktop widgets (Windows): the settings' row, the widgets' screen, a widget's menu, what a widget says
     // without devices. The macOS widgets have their own texts (macos/Widget).
     ("desktop.header", "Рабочий стол", "Desktop", "桌面"),

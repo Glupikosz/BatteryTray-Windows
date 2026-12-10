@@ -94,6 +94,10 @@ pub struct DeviceReading {
     pub full_on_charger: bool,
     /// Extra text for the UI: the voltage, or why there is no reading.
     pub detail: Option<String>,
+    /// 0-100: a second battery that goes with the device, e.g. the spare charging in the Arctis Pro Wireless's
+    /// base station. None = there is none, or the slot is empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spare: Option<i32>,
     #[serde(serialize_with = "write_time", deserialize_with = "read_time")]
     pub time: DateTime<Local>,
 }
@@ -111,6 +115,7 @@ impl Default for DeviceReading {
             charging: false,
             full_on_charger: false,
             detail: None,
+            spare: None,
             time: Local::now(),
         }
     }

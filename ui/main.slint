@@ -43,6 +43,8 @@ export component MainWindow inherits Window {
     in property <string> language;
     in property <string> theme;
     in property <bool> taskbar-strip;
+    in property <bool> strip-spare;
+    callback strip-spare-changed(on: bool);
     in property <int> taskbar-devices;
     // The desktop widgets: what the row that opens their screen says under its name, and on that screen their
     // pictures (drawn by Rust while the screen is open), how many the desktop has, and whether it can take more
@@ -76,6 +78,8 @@ export component MainWindow inherits Window {
     in property <int> sound-refused: -1;
     in property <[string]> sound-notes;
     in property <bool> notify-charged;
+    in property <bool> swap-alerts;
+    callback swap-alerts-changed(on: bool);
     in property <bool> auto-close;
     in property <int> auto-close-seconds;
     // Settings / Overlay
@@ -468,6 +472,8 @@ export component MainWindow inherits Window {
                     theme: root.theme;
                     taskbar-strip: root.taskbar-strip;
                     taskbar-devices: root.taskbar-devices;
+                    strip-spare: root.strip-spare;
+                    strip-spare-changed(on) => { root.strip-spare-changed(on); }
                     widgets-caption: root.widgets-caption;
                     update-status: root.update-status;
                     update-checked-text: root.update-checked-text;
@@ -507,6 +513,8 @@ export component MainWindow inherits Window {
                     sound-refused: root.sound-refused;
                     sound-notes: root.sound-notes;
                     notify-charged: root.notify-charged;
+                    swap-alerts: root.swap-alerts;
+                    swap-alerts-changed(on) => { root.swap-alerts-changed(on); }
                     auto-close: root.auto-close;
                     auto-close-seconds: root.auto-close-seconds;
                     low-changed(v) => { root.low-changed(v); }

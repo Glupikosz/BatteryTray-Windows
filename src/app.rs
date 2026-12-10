@@ -249,6 +249,8 @@ pub struct App {
     widgets: Option<Widgets>,
     tooltip: String,
     charge_done: ChargeDoneWatcher,
+    /// Fork: the spare battery's notices
+    spare_watch: crate::fork::SpareWatch,
     alerts: AlertManager,
     updates: Option<UpdateService>,
     update_events: Receiver<Event>,
@@ -332,6 +334,7 @@ impl App {
             widgets: None,
             tooltip: String::new(),
             charge_done: ChargeDoneWatcher::default(),
+            spare_watch: Default::default(),
             alerts: AlertManager::default(),
             updates: Some(updates),
             update_events,
@@ -716,10 +719,30 @@ impl App {
         self.refresh_main();
         self.evaluate_alerts();
         self.announce_charged();
+        self.announce_spare();
         let rows = self.rows();
         let obstruction = self.alert_bounds();
         self.overlay.refresh(&rows, &self.settings, obstruction);
         self.state.save_if_dirty();
+    }
+
+    /// Fork: "swap the battery" and "spare charged", as Windows notifications with Windows' own sound.
+    fn announce_spare(&mut self) {
+        let rows = self.rows();
+        let present = rows.iter().any(|r| r.id == crate::fork::STATION_ID && r.current.is_some());
+        crate::fork::station_state(present, self.settings.station_sidetone, self.settings.station_auto_off);
+        let readings = rows
+            .iter()
+            .filter(|r| !self.settings.device(&r.id).hidden)
+            .filter_map(|r| r.current.as_ref().map(|c| (r.name.as_str(), c)));
+        let settings = &self.settings;
+        let notices = self.spare_watch.check(readings, |id| settings.low_for(id), &tf);
+        for n in notices {
+            log::write(&format!("spare: {} - {}", n.title, n.text));
+            if self.settings.swap_alerts {
+                self.notice(&n.title, &n.text, false);
+            }
+        }
     }
 
     /// A plain Windows notification: unlike a low battery, nothing needs doing right away. With the system's sound
@@ -1107,6 +1130,7 @@ impl App {
                 level: b.level.clone(),
                 tone: b.tone,
                 power: b.power,
+                spare: b.spare.clone(),
             };
             strip.set(strip::Content {
                 slots: tray.bar.iter().map(slot).collect(),
@@ -1134,8 +1158,24 @@ impl App {
             MENU_REFRESH => self.refresh_now(),
             MENU_HIDE_STRIP => self.edit(|s| s.taskbar_strip = false),
             MENU_EXIT => self.exit(),
-            _ => {}
+            other => self.station_chosen(other),
         }
+    }
+
+    /// Fork: a setting of the Arctis Pro Wireless's base station chosen in the tray menu: sent on a thread of its own
+    /// (a write may wait half a second), kept in the settings for the menu's checks.
+    fn station_chosen(&mut self, chosen: u32) {
+        let Some((sidetone, auto_off)) = crate::fork::station_choice(chosen) else { return };
+        std::thread::spawn(move || crate::fork::station_send(sidetone, auto_off));
+        self.edit(|s| {
+            if sidetone.is_some() {
+                s.station_sidetone = sidetone;
+            }
+            if auto_off.is_some() {
+                s.station_auto_off = auto_off;
+            }
+        });
+        self.announce_spare();
     }
 
     /// Windows' light or dark mode changed: the tray icon's number (drawn again, whatever the levels) and menu, the

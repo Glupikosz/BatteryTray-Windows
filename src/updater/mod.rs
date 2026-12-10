@@ -26,7 +26,10 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const REPOSITORY: &str = "qu1ncky/BatteryTray";
+/// Fork: updates come from the forks own releases, which are the originals releases with the forks changes on top
+/// (.github/workflows/fork-sync.yml). The originals update server only knows the originals releases.
+pub const REPOSITORY: &str = "Glupikosz/BatteryTray";
+const FORK: bool = true;
 
 /// The update server (server/; docs/development.md, "The update server"): the latest release as GitHub's API gives
 /// it, passed on by a Cloudflare Worker, which counts the copies in use by the random number each one sends along
@@ -149,6 +152,9 @@ pub fn get_latest() -> Result<Option<ReleaseInfo>> {
     let id = install_id();
     choose(
         || {
+            if FORK {
+                return Ok(None);
+            }
             let mut headers = vec![("Accept", "application/json")];
             if !id.is_empty() {
                 headers.push(("BatteryTray-Install", id.as_str()));

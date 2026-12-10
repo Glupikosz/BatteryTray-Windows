@@ -14,6 +14,7 @@ pub mod app;
 pub mod autostart;
 pub mod diag;
 pub mod feedback;
+pub mod fork;
 #[cfg(windows)]
 pub mod gui;
 pub mod hid;

@@ -176,6 +176,9 @@ export component GeneralPage inherits Page {
     // The devices' levels on the taskbar (strip.rs), and how many devices of them
     in property <bool> taskbar-strip;
     in property <int> taskbar-devices;
+    // A second battery (the Arctis Pro Wireless's spare in its base) under the headset's level
+    in property <bool> strip-spare;
+    callback strip-spare-changed(bool);
     // Under the row that opens the widgets' screen: what they are, or how many the desktop has
     in property <string> widgets-caption;
     in property <string> update-status;
@@ -276,6 +279,14 @@ export component GeneralPage inherits Page {
                         current: root.taskbar-devices - 1;
                         selected(i) => { root.taskbar-devices-chosen(i + 1); }
                     }
+                }
+                Divider { }
+                SwitchRow {
+                    leading-glyph: "\u{E83F}";
+                    text: T.t("taskbar.spare");
+                    caption: T.t("taskbar.spare.about");
+                    checked: root.strip-spare;
+                    toggled(on) => { root.strip-spare-changed(on); }
                 }
             }
         }
@@ -510,6 +521,9 @@ export component RemindersPage inherits Page {
     in property <int> critical;
     in property <int> repeat;
     in property <bool> notify-charged;
+    // Fork: the spare batterys notices
+    in property <bool> swap-alerts;
+    callback swap-alerts-changed(bool);
     in property <bool> auto-close;
     in property <int> auto-close-seconds;
     // The list every sound is chosen from; its last line, "Custom file…", is no sound: it adds one
@@ -730,6 +744,13 @@ export component RemindersPage inherits Page {
                 hint-label: T.t("charged.info");
                 checked: root.notify-charged;
                 toggled(on) => { root.notify-charged-changed(on); }
+            }
+            Divider { }
+            SwitchRow {
+                text: T.t("fork.swap.setting");
+                caption: T.t("fork.swap.setting.about");
+                checked: root.swap-alerts;
+                toggled(on) => { root.swap-alerts-changed(on); }
             }
         }
     }

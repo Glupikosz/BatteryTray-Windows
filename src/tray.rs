@@ -121,6 +121,7 @@ pub fn show_menu(hwnd: HWND, on_strip: bool) -> u32 {
         let _ = AppendMenuW(menu, MF_STRING, MENU_OPEN as usize, windows::core::PCWSTR(open.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS as usize, windows::core::PCWSTR(settings.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH as usize, windows::core::PCWSTR(refresh.as_ptr()));
+        crate::fork::station_menu(menu);
         if on_strip {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let hide = windows::core::PCWSTR(hide_strip.as_ptr());

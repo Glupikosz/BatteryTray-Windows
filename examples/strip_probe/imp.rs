@@ -22,14 +22,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 fn slot(kind: DeviceKind, level: &str, tone: Tone, power: bool) -> Slot {
-    Slot { glyph: glyph(kind), picture: None, level: level.into(), tone, power }
+    Slot { glyph: glyph(kind), picture: None, level: level.into(), tone, power, spare: None }
 }
 
 /// The demo's devices: a headset, a mouse that charges, a keyboard below its reminder level with an estimated level.
 fn demo(light: bool) -> Content {
     Content {
         slots: vec![
-            slot(DeviceKind::Headset, "37", Tone::Good, false),
+            Slot { spare: Some("100".into()), ..slot(DeviceKind::Headset, "37", Tone::Good, false) },
             slot(DeviceKind::Mouse, "62", Tone::Charge, true),
             slot(DeviceKind::Keyboard, "≈15", Tone::Warn, false),
         ],

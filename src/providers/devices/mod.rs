@@ -62,11 +62,13 @@ pub struct State {
     pub full: bool,
     pub name: Option<String>,
     pub estimate: bool,
+    /// A second battery that goes with the device (the spare in a base station's slot), 0-100
+    pub spare: Option<i32>,
 }
 
 impl State {
     pub fn new(online: bool, level: Option<i32>, charging: bool) -> Self {
-        Self { online, level, charging, detail: None, full: false, name: None, estimate: false }
+        Self { online, level, charging, detail: None, full: false, name: None, estimate: false, spare: None }
     }
 }
 
@@ -348,6 +350,7 @@ impl Provider for TableProvider {
                 charging: state.charging,
                 full_on_charger: state.full,
                 detail: state.detail.as_deref().map(t),
+                spare: state.spare,
                 ..DeviceReading::new(id, name, spec.kind, t(via))
             };
             result.push((reading, cable));

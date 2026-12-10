@@ -134,6 +134,7 @@ impl MainView {
         ui.set_repeat(s.repeat_minutes);
         self.load_sounds(app);
         ui.set_notify_charged(s.notify_charged);
+        ui.set_swap_alerts(s.swap_alerts);
         ui.set_auto_close(s.auto_close);
         ui.set_auto_close_seconds(s.auto_close_seconds);
         ui.set_auto_update(s.auto_update);
@@ -144,6 +145,7 @@ impl MainView {
         ui.set_language(s.language.clone().into());
         ui.set_theme(s.theme.clone().into());
         ui.set_taskbar_strip(s.taskbar_strip);
+        ui.set_strip_spare(s.strip_spare);
         ui.set_taskbar_devices(s.menu_bar_devices);
         let widgets = s.desktop_widgets.len();
         let caption = if widgets == 0 { t("widgets.row.about") } else { loc::tf("widgets.row.count", &[&widgets]) };
@@ -482,6 +484,9 @@ fn connect(ui: &MainWindow) {
     ui.on_taskbar_strip_changed(|on| {
         with_app(|a| a.edit(|s| s.taskbar_strip = on));
     });
+    ui.on_strip_spare_changed(|on| {
+        with_app(|a| a.edit(|s| s.strip_spare = on));
+    });
     ui.on_widgets_shown(|| {
         with_app(|a| a.show_widget_previews());
     });
@@ -578,6 +583,9 @@ fn connect(ui: &MainWindow) {
             }
             with_app(|a| a.sound_removed(&name));
         });
+    });
+    ui.on_swap_alerts_changed(|on| {
+        with_app(|a| a.edit(|s| s.swap_alerts = on));
     });
     ui.on_notify_charged_changed(|on| {
         with_app(|a| a.edit(|s| s.notify_charged = on));

@@ -695,10 +695,10 @@ fn arctis_pro_wireless(io: &mut Io) -> sys::Result<State> {
     let level = arctis_pro_twice(io, 0x40, |d| arctis_pro_level(d).is_some())?;
     let spare = arctis_pro_twice(io, 0x42, |d| arctis_pro_level(d).is_some())?;
     Ok(match level.and_then(|d| arctis_pro_level(&d)) {
-        Some(level) => State {
-            detail: spare.and_then(|d| arctis_pro_spare(&d)).map(|spare| tf("d.spare", &[&spare])),
-            ..on(level, false)
-        },
+        Some(level) => {
+            let spare = spare.and_then(|d| arctis_pro_spare(&d));
+            State { detail: spare.map(|spare| tf("d.spare", &[&spare])), spare, ..on(level, false) }
+        }
         None => State { detail: Some("d.levelUnknown".into()), ..State::new(true, None, false) },
     })
 }

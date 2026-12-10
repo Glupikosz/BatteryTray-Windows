@@ -1,0 +1,95 @@
+name: Fork release
+
+# The fork's own releases: the original's latest release (qu1ncky/BatteryTray) with the fork's commits on top.
+# Every day: when the original has a release this branch doesn't hold yet, its tag is merged in, the version becomes
+# the original's, and BatteryTray.exe is built and published as a release of this repository. The fork's app updates
+# only from these releases (src/updater/mod.rs, REPOSITORY), so the original's updater never replaces it.
+# Started by hand, it releases the fork's own changes too: the version then goes one past the last release.
+# A merge that conflicts stops here: the fork's changes need fixing by hand first.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: What to release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/qu1ncky/BatteryTray.git
+          git fetch upstream --tags --force
+          $tag = gh release view --repo qu1ncky/BatteryTray --json tagName --jq .tagName
+          # The tag goes into git commands and the release notes: only a plain version tag
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "unexpected tag of the original: $tag" }
+          $upstream = [version]($tag.TrimStart('v'))
+          $last = gh release list --repo '${{ github.repository }}' --limit 1 --json tagName --jq '.[0].tagName'
+          $ours = if ($last) { [version]($last.TrimStart('v')) } else { [version]'0.0.0' }
+          git merge-base --is-ancestor $tag HEAD
+          $merged = $LASTEXITCODE -eq 0
+          if ($merged -and '${{ github.event_name }}' -eq 'schedule') {
+            "Nothing new: $tag is in, the last fork release is $ours"
+            'go=false' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if (-not $merged) {
+            git merge --no-edit -m "Merge $tag of the original" $tag
+            if ($LASTEXITCODE -ne 0) { throw "merging $tag conflicts: fix the fork by hand" }
+          }
+          $next = if ($upstream -gt $ours) { $upstream } else { [version]"$($ours.Major).$($ours.Minor).$($ours.Build + 1)" }
+          "Releasing $next (original $upstream, last fork release $ours)"
+          "go=true" >> $env:GITHUB_OUTPUT
+          "version=$next" >> $env:GITHUB_OUTPUT
+          "upstream=$tag" >> $env:GITHUB_OUTPUT
+      - name: Version
+        if: steps.plan.outputs.go == 'true'
+        run: |
+          $v = '${{ steps.plan.outputs.version }}'
+          $toml = Get-Content Cargo.toml -Raw
+          $toml = [regex]::Replace($toml, '(?m)^version = ".*?"', "version = ""$v""", 1)
+          [IO.File]::WriteAllText("$PWD/Cargo.toml", $toml)
+          $lock = Get-Content Cargo.lock -Raw
+          $lock = [regex]::Replace($lock, '(name = "batterytray"\r?\nversion = )".*?"', "`$1""$v""")
+          [IO.File]::WriteAllText("$PWD/Cargo.lock", $lock)
+          git commit -am "Fork release $v"
+      - name: Toolchain
+        if: steps.plan.outputs.go == 'true'
+        run: rustup toolchain install stable --profile minimal
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        if: steps.plan.outputs.go == 'true'
+        with:
+          tool: cargo-about
+      - name: Tests
+        if: steps.plan.outputs.go == 'true'
+        run: cargo test --locked --lib
+      - name: The exe
+        if: steps.plan.outputs.go == 'true'
+        run: powershell -File build-release.ps1
+      - name: Publish
+        if: steps.plan.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.plan.outputs.version }}'
+          git push origin HEAD:${{ github.ref_name }}
+          $notes = "The original's ${{ steps.plan.outputs.upstream }} with the fork's changes: the spare battery on the taskbar, battery swap notices, the Arctis Pro base station's settings in the tray menu.`n`nOriginal release notes: https://github.com/qu1ncky/BatteryTray/releases/tag/${{ steps.plan.outputs.upstream }}"
+          gh release create "v$v" publish/BatteryTray.exe (Get-ChildItem dist/*.zip) --title "BatteryTray $v (fork)" --notes $notes --target (git rev-parse HEAD)
