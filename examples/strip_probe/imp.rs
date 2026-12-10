@@ -129,8 +129,6 @@ pub fn main() {
             save(folder, &format!("strip-{mode}.png"), &demo(light), scale, false);
             save(folder, &format!("strip-{mode}-hover.png"), &demo(light), scale, true);
         }
-        let none = Content { light: false, ..Default::default() };
-        save(folder, "strip-none.png", &none, scale, false);
         // A device that only says it charges, its lightning where a level would be, beside one with a level
         let charging = Content {
             slots: vec![

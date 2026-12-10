@@ -15,6 +15,7 @@
 
 use super::devices::{map, off, on, Io, Spec, State};
 use super::{contains_ignore_case, pad, sleep_ms};
+use crate::loc::tf;
 use crate::sys;
 
 // Voltage (mV) -> percent tables HeadsetControl uses for the Logitech headsets
@@ -680,7 +681,8 @@ const ARCTIS_PRO_PAUSE_MS: u64 = 40;
 
 /// The Arctis Pro Wireless is asked through its base station, which is on USB and answers whether the headset is on
 /// or not: 41 AA for the radio link, then 40 AA for the headset's battery (see `arctis_pro_link`,
-/// `arctis_pro_level`). The base has no report IDs, so on Windows a 00 goes in front of a request. Without it
+/// `arctis_pro_level`), then 42 AA for the spare battery charging in the base's slot (see `arctis_pro_spare`), which
+/// goes after the headset's level as "spare 75%". The base has no report IDs, so on Windows a 00 goes in front of a request. Without it
 /// Windows takes the write and the base says nothing (HaloBattery's pull request 389, tried on a base;
 /// HeadsetControl has no 00 there because Linux sends such a report whole): then the only reports to read are the
 /// answers to SteelSeries GG's own requests, when it runs, and the headset comes and goes with them (issue #81).
@@ -691,8 +693,12 @@ fn arctis_pro_wireless(io: &mut Io) -> sys::Result<State> {
         return Ok(off());
     }
     let level = arctis_pro_twice(io, 0x40, |d| arctis_pro_level(d).is_some())?;
+    let spare = arctis_pro_twice(io, 0x42, |d| arctis_pro_level(d).is_some())?;
     Ok(match level.and_then(|d| arctis_pro_level(&d)) {
-        Some(level) => on(level, false),
+        Some(level) => State {
+            detail: spare.and_then(|d| arctis_pro_spare(&d)).map(|spare| tf("d.spare", &[&spare])),
+            ..on(level, false)
+        },
         None => State { detail: Some("d.levelUnknown".into()), ..State::new(true, None, false) },
     })
 }
@@ -731,6 +737,13 @@ pub fn arctis_pro_level(d: &[u8]) -> Option<i32> {
         [level @ 0..=4, _, ..] => Some(map(*level as i32, 0, 4, 0, 100)),
         _ => None,
     }
+}
+
+/// The answer to 42 AA, [level], in the steps of the headset's level: 4 with a full battery in the slot and 0 with the
+/// slot empty, as an owner's base gave them (issue #87), 3 on another owner's. A flat battery would say 0 too, so 0
+/// says nothing. None = no battery to speak of, or not such an answer.
+pub fn arctis_pro_spare(d: &[u8]) -> Option<i32> {
+    arctis_pro_level(d).filter(|&level| level > 0)
 }
 
 fn arctis_nova_pro(io: &mut Io) -> sys::Result<State> {
@@ -1306,6 +1319,15 @@ mod tests {
         assert_eq!(arctis_pro_level(&reply(&[0x03, 0x00])), Some(75));
         assert_eq!(arctis_pro_level(&reply(&[0x00, 0x00])), Some(0));
         assert_eq!(arctis_pro_level(&reply(&[0x04, 0x00])), Some(100));
+    }
+
+    #[test]
+    fn arctis_pro_wireless_spare_battery() {
+        // Issue #87: a full spare in the base's slot, then the slot empty; a flat spare can't be told from no spare
+        assert_eq!(arctis_pro_spare(&reply(&[0x04, 0x00])), Some(100));
+        assert_eq!(arctis_pro_spare(&reply(&[0x03, 0x00])), Some(75));
+        assert_eq!(arctis_pro_spare(&reply(&[0x00, 0x00])), None);
+        assert_eq!(arctis_pro_spare(&reply(&[0x05, 0x00])), None);
     }
 
     #[test]
