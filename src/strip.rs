@@ -94,9 +94,6 @@ const RULE_GAP: f32 = 9.0;
 const TRAY_GAP: f32 = 4.0;
 const BUTTONS_GAP: f32 = 8.0;
 
-/// The battery shown while no device is on the air (Segoe Fluent Icons and Segoe MDL2 Assets both have it)
-const NO_DEVICES: &str = "\u{E850}";
-
 const TICK: usize = 1;
 const ROOM_SOON: usize = 2;
 /// The taskbar changed: look again
@@ -376,13 +373,6 @@ fn layout(slots: &[Slot], scale: f32, paint: &Paint, measure: &mut dyn FnMut(Fac
         pieces.push(Piece { x: *x, w, tall, left, above, mark, color });
         *x += w;
     };
-    if slots.is_empty() {
-        // Nothing on the air: a battery and two dashes, dimmed, as the tray icon's "--"
-        let dim = (paint.text.0, paint.text.1, paint.text.2, 153);
-        add(&mut x, glyph(NO_DEVICES), dim);
-        x += px(GLYPH_GAP);
-        add(&mut x, level("--"), dim);
-    }
     for (i, slot) in slots.iter().enumerate() {
         if i > 0 {
             x += px(RULE_GAP);
@@ -1295,7 +1285,8 @@ fn refresh(state: &mut State) {
             return;
         }
         let height = bar.height();
-        if !bar.horizontal() || height == 0 {
+        // With nothing on the air there is nothing to show: the tray icon stays, the strip goes until a device comes
+        if !bar.horizontal() || height == 0 || state.content.slots.is_empty() {
             hide(state);
             return;
         }
@@ -1625,11 +1616,6 @@ mod tests {
         // At 125% the gaps and the shapes grow with the taskbar; a hairline stays one pixel
         let big = layout(&slots[..2], 1.25, &paint, &mut measure).0;
         assert_eq!((big[0].x, big[2].w, big[2].tall, big[5].w, big[5].tall), (11, 1, 20, 9, 15));
-
-        // Nothing on the air: a dimmed battery and "--", no hairline
-        let (none, width) = layout(&[], 1.0, &paint, &mut measure);
-        assert_eq!(none.iter().map(name).collect::<Vec<_>>(), [NO_DEVICES, "--"]);
-        assert_eq!((none[1].color.3, width), (153, 9 + 14 + 5 + 14 + 9));
     }
 
     #[test]

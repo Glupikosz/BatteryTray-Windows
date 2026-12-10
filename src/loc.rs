@@ -423,6 +423,8 @@ static STRINGS: &[(&str, &str, &str, &str)] = &[
     ("d.budRight", "правый {0}%", "right {0}%", "右耳 {0}%"),
     ("d.case", "кейс {0}%", "case {0}%", "充电盒 {0}%"),
     ("d.mainPart", "основной {0}%", "main {0}%", "主设备 {0}%"),
+    // The Arctis Pro Wireless's spare battery, charging in its base station
+    ("d.spare", "запасной {0}%", "spare {0}%", "备用电池 {0}%"),
 ];
 
 /// macOS: the texts that speak of Windows, in the words of a Mac, and the texts only the Mac app has.
