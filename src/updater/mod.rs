@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 /// Fork: updates come from the forks own releases, which are the originals releases with the forks changes on top
 /// (.github/workflows/fork-sync.yml). The originals update server only knows the originals releases.
-pub const REPOSITORY: &str = "Glupikosz/BatteryTray";
+pub const REPOSITORY: &str = "Glupikosz/BatteryTray-Windows";
 const FORK: bool = true;
 
 /// The update server (server/; docs/development.md, "The update server"): the latest release as GitHub's API gives
