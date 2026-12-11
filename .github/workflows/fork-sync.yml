@@ -46,7 +46,7 @@ jobs:
           $ours = if ($last) { [version]($last.TrimStart('v')) } else { [version]'0.0.0' }
           git merge-base --is-ancestor $tag HEAD
           $merged = $LASTEXITCODE -eq 0
-          if ($merged -and '${{ github.event_name }}' -eq 'schedule') {
+          if ($merged -and $ours -ge $upstream -and '${{ github.event_name }}' -eq 'schedule') {
             "Nothing new: $tag is in, the last fork release is $ours"
             'go=false' >> $env:GITHUB_OUTPUT
             exit 0
