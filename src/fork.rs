@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 /// 10>, then 90 AA to keep them. On Windows a 00 goes in front (the base has no report IDs). The base can't say what
 /// they are, so the menu shows what was last set from here.
 pub const STATION_ID: &str = "headset:arctis-pro-wireless";
+#[cfg(windows)]
 const STATION_PID: u16 = 0x1290;
 /// Menu items: sidetone levels at SIDETONE + 0..=9, auto-off choices at AUTO_OFF + their index in AUTO_OFF_MINUTES
 pub const MENU_SIDETONE: u32 = 0x7100;
@@ -180,7 +181,13 @@ mod tests {
     use super::*;
 
     fn reading(level: i32, spare: Option<i32>) -> DeviceReading {
-        DeviceReading { id: "headset:arctis-pro-wireless".into(), online: true, level: Some(level), spare, ..Default::default() }
+        DeviceReading {
+            id: "headset:arctis-pro-wireless".into(),
+            online: true,
+            level: Some(level),
+            spare,
+            ..Default::default()
+        }
     }
 
     fn texts(key: &str, args: &[&dyn std::fmt::Display]) -> String {
@@ -197,7 +204,10 @@ mod tests {
         let mut w = SpareWatch::default();
         assert!(run(&mut w, &reading(50, Some(100))).is_empty());
         assert!(run(&mut w, &reading(20, Some(75))).is_empty(), "the spare isn't full");
-        assert_eq!(run(&mut w, &reading(20, Some(100))), ["fork.spare.charged.text(Arctis)", "fork.swap.text(Arctis,20)"]);
+        assert_eq!(
+            run(&mut w, &reading(20, Some(100))),
+            ["fork.spare.charged.text(Arctis)", "fork.swap.text(Arctis,20)"]
+        );
         assert!(run(&mut w, &reading(0, Some(100))).is_empty(), "said already");
         // Swapped: a full headset, the low battery now in the slot
         assert!(run(&mut w, &reading(100, None)).is_empty());

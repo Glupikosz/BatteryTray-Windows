@@ -1802,7 +1802,8 @@ mod tests {
         // GDI's part: a white block where a piece is, black elsewhere
         let (w, h) = (40, 20);
         let text = Mark::Text(Face::Text, "1".into());
-        let piece = Piece { x: 10, w: 6, tall: 8, left: 0, above: 0, mark: text, color: (0xF7, 0xC0, 0x4A, 255), dy: 0 };
+        let piece =
+            Piece { x: 10, w: 6, tall: 8, left: 0, above: 0, mark: text, color: (0xF7, 0xC0, 0x4A, 255), dy: 0 };
         let drawn = || {
             let mut bits = vec![0u8; (w * h * 4) as usize];
             for y in 6..14 {
